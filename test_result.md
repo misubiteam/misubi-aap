@@ -1,0 +1,222 @@
+#====================================================================================================
+# START - Testing Protocol - DO NOT EDIT OR REMOVE THIS SECTION
+#====================================================================================================
+
+# THIS SECTION CONTAINS CRITICAL TESTING INSTRUCTIONS FOR BOTH AGENTS
+# BOTH MAIN_AGENT AND TESTING_AGENT MUST PRESERVE THIS ENTIRE BLOCK
+
+# Communication Protocol:
+# If the `testing_agent` is available, main agent should delegate all testing tasks to it.
+#
+# You have access to a file called `test_result.md`. This file contains the complete testing state
+# and history, and is the primary means of communication between main and the testing agent.
+#
+# Main and testing agents must follow this exact format to maintain testing data. 
+# The testing data must be entered in yaml format Below is the data structure:
+# 
+## user_problem_statement: {problem_statement}
+## backend:
+##   - task: "Task name"
+##     implemented: true
+##     working: true  # or false or "NA"
+##     file: "file_path.py"
+##     stuck_count: 0
+##     priority: "high"  # or "medium" or "low"
+##     needs_retesting: false
+##     status_history:
+##         -working: true  # or false or "NA"
+##         -agent: "main"  # or "testing" or "user"
+##         -comment: "Detailed comment about status"
+##
+## frontend:
+##   - task: "Task name"
+##     implemented: true
+##     working: true  # or false or "NA"
+##     file: "file_path.js"
+##     stuck_count: 0
+##     priority: "high"  # or "medium" or "low"
+##     needs_retesting: false
+##     status_history:
+##         -working: true  # or false or "NA"
+##         -agent: "main"  # or "testing" or "user"
+##         -comment: "Detailed comment about status"
+##
+## metadata:
+##   created_by: "main_agent"
+##   version: "1.0"
+##   test_sequence: 0
+##   run_ui: false
+##
+## test_plan:
+##   current_focus:
+##     - "Task name 1"
+##     - "Task name 2"
+##   stuck_tasks:
+##     - "Task name with persistent issues"
+##   test_all: false
+##   test_priority: "high_first"  # or "sequential" or "stuck_first"
+##
+## agent_communication:
+##     -agent: "main"  # or "testing" or "user"
+##     -message: "Communication message between agents"
+
+# Protocol Guidelines for Main agent
+#
+# 1. Update Test Result File Before Testing:
+#    - Main agent must always update the `test_result.md` file before calling the testing agent
+#    - Add implementation details to the status_history
+#    - Set `needs_retesting` to true for tasks that need testing
+#    - Update the `test_plan` section to guide testing priorities
+#    - Add a message to `agent_communication` explaining what you've done
+#
+# 2. Incorporate User Feedback:
+#    - When a user provides feedback that something is or isn't working, add this information to the relevant task's status_history
+#    - Update the working status based on user feedback
+#    - If a user reports an issue with a task that was marked as working, increment the stuck_count
+#    - Whenever user reports issue in the app, if we have testing agent and task_result.md file so find the appropriate task for that and append in status_history of that task to contain the user concern and problem as well 
+#
+# 3. Track Stuck Tasks:
+#    - Monitor which tasks have high stuck_count values or where you are fixing same issue again and again, analyze that when you read task_result.md
+#    - For persistent issues, use websearch tool to find solutions
+#    - Pay special attention to tasks in the stuck_tasks list
+#    - When you fix an issue with a stuck task, don't reset the stuck_count until the testing agent confirms it's working
+#
+# 4. Provide Context to Testing Agent:
+#    - When calling the testing agent, provide clear instructions about:
+#      - Which tasks need testing (reference the test_plan)
+#      - Any authentication details or configuration needed
+#      - Specific test scenarios to focus on
+#      - Any known issues or edge cases to verify
+#
+# 5. Call the testing agent with specific instructions referring to test_result.md
+#
+# IMPORTANT: Main agent must ALWAYS update test_result.md BEFORE calling the testing agent, as it relies on this file to understand what to test next.
+
+#====================================================================================================
+# END - Testing Protocol - DO NOT EDIT OR REMOVE THIS SECTION
+#====================================================================================================
+
+
+
+#====================================================================================================
+# Testing Data - Main Agent and testing sub agent both should log testing data below this section
+#====================================================================================================
+
+user_problem_statement: "Build MetroBuddy PWA - smart metro navigation, hyper-local community, social networking. Includes onboarding with mandatory T&C consent, route planner with 3 routes + activate route with voice alerts + +5 points, two-tier feedback (thumbs +1/-1 + helpful +5/unhelpful 0), friend system with 3-dot menu, private 1-on-1 chat with image compression <100KB, We Meet Here dual QR scan +20 bonus + Meetup Buddy badge, leaderboard with 5 tiers (Metro Rookie/Station Scout/Metro Expert/Metro Navigator/Metro Legend), PWA offline support, help & support ticket portal, embedded legal clauses (IP, content, liability, GPS, gamification)."
+
+backend:
+  - task: "User registration and profile"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "POST /api/users creates user with uuid, buddyCode, default tier Metro Rookie. GET /api/users/{id} returns user."
+      - working: true
+        agent: "testing"
+        comment: "✅ All tests passed. POST /api/users correctly creates users with uuid, 6-char buddyCode, points=0, tier='Metro Rookie'. GET /api/users/{id} returns correct user data. GET /api/users returns list of all users."
+  - task: "Points update + tier promotion"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "POST /api/users/points adjusts delta and recomputes tier from thresholds (0/101/501/1501/3001)."
+      - working: true
+        agent: "testing"
+        comment: "✅ All tier transitions working correctly. Verified: 50pts→Metro Rookie, 110pts→Station Scout (crossed 101), 510pts→Metro Expert (crossed 501), 1510pts→Metro Navigator (crossed 1501), 3010pts→Metro Legend (crossed 3001)."
+  - task: "Community chat: send, list, vote, resolve"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "POST /api/chat/messages, GET /api/chat/messages, POST /api/chat/vote (blocks self-vote, adjusts author points +1/-1, supports toggle), POST /api/chat/resolve helpful=+5, unhelpful=0."
+      - working: true
+        agent: "testing"
+        comment: "✅ All chat features working perfectly. POST/GET messages work. Voting: author self-vote blocked (400), upvote +1 point, toggle off -1 point, downvote -1 point. Resolve: helpful=+5 points, unhelpful=0 points."
+  - task: "Friend requests + private messaging"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "POST /api/friend/request, GET /api/friend/list/{id}, POST /api/friend/respond. Private messages via /api/private/messages and /api/private/message."
+      - working: true
+        agent: "testing"
+        comment: "✅ Friend system and private messaging fully functional. Friend request created with pending status, list shows incoming/outgoing, accept adds both users to each other's friends array. Private messages sent bidirectionally, retrieved correctly sorted by createdAt."
+  - task: "Meetup dual-scan verification"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "POST /api/meetup/verify - first scan creates pending; reverse scan triggers mutual=true and awards +20 to both, auto-friends, sets meetupBuddies."
+      - working: true
+        agent: "testing"
+        comment: "✅ Meetup dual-scan working perfectly. First scan (A scans B) returns mutual=false. Second scan (B scans A) returns mutual=true, awarded=20. Both users gained +20 points, both added to each other's meetupBuddies and friends arrays."
+  - task: "Leaderboard + support ticket"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "GET /api/leaderboard returns sorted by points desc. POST /api/support/ticket generates ticketNumber MB-{ts}."
+      - working: true
+        agent: "testing"
+        comment: "✅ Both features working correctly. Leaderboard returns list sorted by points descending. Support ticket created with MB- prefix (e.g., MB-MQW26GY5) and status='open'."
+
+frontend:
+  - task: "Onboarding gateway with mandatory T&C"
+    implemented: true
+    working: "NA"
+    file: "app/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Visually verified via screenshot - dark futuristic theme, real name + nickname + avatar grid + mandatory checkbox blocking Board button."
+
+metadata:
+  created_by: "main_agent"
+  version: "1.0"
+  test_sequence: 1
+  run_ui: false
+
+test_plan:
+  current_focus: []
+  stuck_tasks: []
+  test_all: false
+  test_priority: "high_first"
+
+agent_communication:
+  - agent: "main"
+    message: "Initial MetroBuddy MVP built. All backend endpoints live at /api/*. Please run comprehensive backend tests: 1) Register 2 users via POST /api/users. 2) Post a chat message from user A. 3) Verify user B can upvote (+1) and downvote on A's message but A CANNOT vote on own message (should get 400). 4) Verify author's points adjust after vote. 5) Resolve message as helpful → +5 to author. Resolve as unhelpful → 0. 6) Friend request from A→B, respond accept, check both have each other in friends. 7) Send private message between them, list via GET /api/private/messages?a=&b=. 8) Meetup verify: A scans B → mutual=false. B scans A → mutual=true, both get +20, both become friends. 9) Leaderboard sorted desc. 10) Support ticket creates MB-XXX number. Confirm tier promotion logic: 0=Rookie, 101=Scout, 501=Expert, 1501=Navigator, 3001=Legend."
+  - agent: "testing"
+    message: "✅ COMPREHENSIVE BACKEND TESTING COMPLETE - ALL 46 TESTS PASSED! Tested all endpoints: user registration (uuid, buddyCode, tier system), points/tier promotions (all 5 tiers verified), community chat (messages, voting with self-vote block, toggle, resolve), friend system (request/accept/mutual friends), private messaging (bidirectional, sorted), meetup dual-scan (mutual detection, +20 points, auto-friend), leaderboard (sorted desc), support tickets (MB- prefix), and CORS headers. Zero failures. Backend is production-ready."
