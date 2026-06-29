@@ -385,29 +385,63 @@ function StationSelect({ label, icon, stations, value, onChange, placeholder }) 
 }
 
 function RouteVertical({ route }) {
+  const ROW_H = 40 // px per station row
+  const DOT_INNER = 14
+  const DOT_EDGE = 20
   return (
     <div className="space-y-0">
       {route.segments.map((seg, segIdx) => (
         <div key={segIdx}>
           <div className="flex items-stretch">
-            <div className="w-32 pr-3 py-2 text-right">
-              <div className="text-[10px] font-bold uppercase" style={{ color: seg.hex }}>↳ {seg.name}</div>
-              <div className="text-[9px] text-slate-400 mt-0.5">{seg.desc}</div>
+            {/* Line label column */}
+            <div className="w-28 pr-3 pt-2 text-right shrink-0">
+              <div className="text-[10px] font-bold uppercase leading-tight" style={{ color: seg.hex }}>↳ {seg.name}</div>
+              <div className="text-[9px] text-slate-400 mt-0.5 leading-tight">{seg.desc}</div>
               <div className="text-[9px] text-slate-500 mt-1">{seg.stops.length - 1} stops</div>
             </div>
-            <div className="flex-1 relative">
-              <div className="absolute left-2 top-3 bottom-3 w-1 rounded-full" style={{ backgroundColor: seg.hex }} />
-              {seg.stops.map((stop, i) => (
-                <div key={i} className="relative flex items-center gap-2 py-1.5 pl-1">
-                  <div className="w-5 h-5 rounded-full border-2 border-white/20 flex-shrink-0 z-10" style={{ backgroundColor: seg.hex }} />
-                  <span className="text-sm font-medium text-white" style={{ color: i === 0 || i === seg.stops.length - 1 ? '#fff' : '#cbd5e1' }}>{stop.name}</span>
-                </div>
-              ))}
+            {/* Track + stations column */}
+            <div className="flex-1 relative" style={{ minHeight: seg.stops.length * ROW_H }}>
+              {/* Continuous colored track running through dot centers */}
+              <div
+                className="absolute"
+                style={{
+                  backgroundColor: seg.hex,
+                  left: DOT_EDGE / 2 - 3, // center the 6px bar on the 20px edge dot center
+                  top: ROW_H / 2,
+                  height: (seg.stops.length - 1) * ROW_H,
+                  width: 6,
+                  borderRadius: 3,
+                  boxShadow: `0 0 12px ${seg.hex}aa, inset 0 0 4px rgba(255,255,255,0.25)`,
+                }}
+              />
+              {seg.stops.map((stop, i) => {
+                const isEdge = i === 0 || i === seg.stops.length - 1
+                const dot = isEdge ? DOT_EDGE : DOT_INNER
+                return (
+                  <div key={i} className="relative flex items-center gap-3" style={{ height: ROW_H }}>
+                    <div
+                      className="rounded-full shrink-0 z-10 ring-2 ring-[#06060b]"
+                      style={{
+                        width: dot,
+                        height: dot,
+                        backgroundColor: '#06060b',
+                        border: `4px solid ${seg.hex}`,
+                        marginLeft: (DOT_EDGE - dot) / 2, // align centers
+                        boxShadow: `0 0 12px ${seg.hex}cc`,
+                      }}
+                    />
+                    <span className={`text-sm ${isEdge ? 'font-bold text-white' : 'font-medium text-slate-200'}`}>{stop.name}</span>
+                  </div>
+                )
+              })}
             </div>
           </div>
           {segIdx < route.segments.length - 1 && (
-            <div className="ml-32 my-1 inline-block px-3 py-1 rounded-md bg-amber-500/20 border border-amber-500/40 text-[10px] font-bold text-amber-200">
-              ⇄ Change Train
+            <div className="ml-28 pl-1 my-1 flex items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500/20 border border-amber-500/40 text-[10px] font-bold text-amber-200">
+                <Repeat className="w-3 h-3" /> Change Train
+              </div>
+              <div className="flex-1 h-px bg-amber-500/30" />
             </div>
           )}
         </div>
