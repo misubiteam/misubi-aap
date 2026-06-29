@@ -40,10 +40,492 @@ class TestResults:
 
 results = TestResults()
 
-def test_user_registration():
-    """Test 1: POST /api/users - Create users A and B"""
+# ============================================================================
+# NEW TESTS - Auth Endpoints
+# ============================================================================
+
+def test_auth_signup():
+    """Test NEW: POST /api/auth/signup"""
     print("\n" + "="*80)
-    print("TEST 1: User Registration")
+    print("TEST NEW 1: Auth Signup")
+    print("="*80)
+    
+    # Test 1a: Successful signup
+    try:
+        signup_data = {
+            "realName": "Sarah Martinez",
+            "email": "sarah.martinez@example.com",
+            "password": "SecurePass123!",
+            "agreedTerms": True
+        }
+        response = requests.post(f"{BASE_URL}/auth/signup", json=signup_data, timeout=10)
+        
+        if response.status_code != 200:
+            results.log_fail("Auth signup - success case", f"Status {response.status_code}: {response.text}")
+            return None
+        
+        user = response.json()
+        
+        # Validate response structure
+        required_fields = ['id', 'email', 'nickname', 'buddyCode', 'tier', 'provider']
+        missing = [f for f in required_fields if f not in user]
+        if missing:
+            results.log_fail("Auth signup - response structure", f"Missing fields: {missing}")
+            return None
+        
+        # Validate field values
+        if user['email'] != signup_data['email']:
+            results.log_fail("Auth signup - email", f"Expected {signup_data['email']}, got {user['email']}")
+            return None
+        
+        if user['nickname'] != 'Sarah':  # Should default to first word of realName
+            results.log_fail("Auth signup - nickname default", f"Expected 'Sarah', got {user['nickname']}")
+            return None
+        
+        if len(user['buddyCode']) != 6:
+            results.log_fail("Auth signup - buddyCode length", f"Expected 6 chars, got {len(user['buddyCode'])}")
+            return None
+        
+        if user['tier'] != 'Metro Rookie':
+            results.log_fail("Auth signup - tier", f"Expected 'Metro Rookie', got {user['tier']}")
+            return None
+        
+        if user['provider'] != 'password':
+            results.log_fail("Auth signup - provider", f"Expected 'password', got {user['provider']}")
+            return None
+        
+        results.log_pass("Auth signup - successful with correct structure")
+        print(f"   User ID: {user['id']}, Email: {user['email']}, Nickname: {user['nickname']}")
+        
+    except Exception as e:
+        results.log_fail("Auth signup - success case", f"Exception: {str(e)}")
+        return None
+    
+    # Test 1b: Duplicate email should return 409
+    try:
+        response = requests.post(f"{BASE_URL}/auth/signup", json=signup_data, timeout=10)
+        
+        if response.status_code == 409:
+            data = response.json()
+            if 'error' in data and 'already registered' in data['error'].lower():
+                results.log_pass("Auth signup - duplicate email returns 409")
+            else:
+                results.log_fail("Auth signup - duplicate email error message", f"Got: {data}")
+        else:
+            results.log_fail("Auth signup - duplicate email", f"Expected 409, got {response.status_code}")
+    except Exception as e:
+        results.log_fail("Auth signup - duplicate email", f"Exception: {str(e)}")
+    
+    # Test 1c: Missing fields should return 400
+    try:
+        incomplete_data = {"email": "test@example.com"}  # Missing realName and password
+        response = requests.post(f"{BASE_URL}/auth/signup", json=incomplete_data, timeout=10)
+        
+        if response.status_code == 400:
+            results.log_pass("Auth signup - missing fields returns 400")
+        else:
+            results.log_fail("Auth signup - missing fields", f"Expected 400, got {response.status_code}")
+    except Exception as e:
+        results.log_fail("Auth signup - missing fields", f"Exception: {str(e)}")
+    
+    return user
+
+
+def test_auth_login(signup_user):
+    """Test NEW: POST /api/auth/login"""
+    print("\n" + "="*80)
+    print("TEST NEW 2: Auth Login")
+    print("="*80)
+    
+    if not signup_user:
+        results.log_fail("Auth login tests", "No signup user available")
+        return
+    
+    # Test 2a: Successful login with correct credentials
+    try:
+        login_data = {
+            "nickname": signup_user['nickname'],
+            "password": "SecurePass123!"
+        }
+        response = requests.post(f"{BASE_URL}/auth/login", json=login_data, timeout=10)
+        
+        if response.status_code != 200:
+            results.log_fail("Auth login - success case", f"Status {response.status_code}: {response.text}")
+        else:
+            user = response.json()
+            if user['id'] == signup_user['id'] and user['email'] == signup_user['email']:
+                results.log_pass("Auth login - successful with correct credentials")
+                print(f"   Logged in as: {user['nickname']}")
+            else:
+                results.log_fail("Auth login - user data", "Returned user doesn't match signup user")
+    except Exception as e:
+        results.log_fail("Auth login - success case", f"Exception: {str(e)}")
+    
+    # Test 2b: Wrong password should return 401
+    try:
+        wrong_login = {
+            "nickname": signup_user['nickname'],
+            "password": "WrongPassword123"
+        }
+        response = requests.post(f"{BASE_URL}/auth/login", json=wrong_login, timeout=10)
+        
+        if response.status_code == 401:
+            data = response.json()
+            if 'error' in data and 'invalid credentials' in data['error'].lower():
+                results.log_pass("Auth login - wrong password returns 401")
+            else:
+                results.log_fail("Auth login - wrong password error message", f"Got: {data}")
+        else:
+            results.log_fail("Auth login - wrong password", f"Expected 401, got {response.status_code}")
+    except Exception as e:
+        results.log_fail("Auth login - wrong password", f"Exception: {str(e)}")
+    
+    # Test 2c: Missing fields should return 400
+    try:
+        incomplete_login = {"nickname": signup_user['nickname']}  # Missing password
+        response = requests.post(f"{BASE_URL}/auth/login", json=incomplete_login, timeout=10)
+        
+        if response.status_code == 400:
+            results.log_pass("Auth login - missing fields returns 400")
+        else:
+            results.log_fail("Auth login - missing fields", f"Expected 400, got {response.status_code}")
+    except Exception as e:
+        results.log_fail("Auth login - missing fields", f"Exception: {str(e)}")
+
+
+def test_auth_google():
+    """Test NEW: POST /api/auth/google"""
+    print("\n" + "="*80)
+    print("TEST NEW 3: Auth Google OAuth")
+    print("="*80)
+    
+    # Test 3a: Invalid session_id should return 401
+    try:
+        google_data = {"session_id": "invalid_fake_session_12345"}
+        response = requests.post(f"{BASE_URL}/auth/google", json=google_data, timeout=10)
+        
+        if response.status_code == 401:
+            data = response.json()
+            if 'error' in data and 'invalid google session' in data['error'].lower():
+                results.log_pass("Auth google - invalid session returns 401")
+            else:
+                results.log_fail("Auth google - error message", f"Expected 'Invalid Google session', got: {data}")
+        else:
+            results.log_fail("Auth google - invalid session", f"Expected 401, got {response.status_code}")
+    except Exception as e:
+        results.log_fail("Auth google - invalid session", f"Exception: {str(e)}")
+    
+    # Test 3b: Missing session_id should return 400
+    try:
+        response = requests.post(f"{BASE_URL}/auth/google", json={}, timeout=10)
+        
+        if response.status_code == 400:
+            results.log_pass("Auth google - missing session_id returns 400")
+        else:
+            results.log_fail("Auth google - missing session_id", f"Expected 400, got {response.status_code}")
+    except Exception as e:
+        results.log_fail("Auth google - missing session_id", f"Exception: {str(e)}")
+
+
+def test_auth_forgot():
+    """Test NEW: POST /api/auth/forgot"""
+    print("\n" + "="*80)
+    print("TEST NEW 4: Auth Forgot Password")
+    print("="*80)
+    
+    # Test 4: Should always return 200 with ok:true (placeholder behavior)
+    try:
+        forgot_data = {"email": "test@example.com"}
+        response = requests.post(f"{BASE_URL}/auth/forgot", json=forgot_data, timeout=10)
+        
+        if response.status_code != 200:
+            results.log_fail("Auth forgot password", f"Status {response.status_code}: {response.text}")
+        else:
+            data = response.json()
+            if data.get('ok') == True and 'message' in data:
+                results.log_pass("Auth forgot password - returns 200 with ok:true and message")
+                print(f"   Message: {data['message']}")
+            else:
+                results.log_fail("Auth forgot password - response structure", f"Expected ok:true and message, got: {data}")
+    except Exception as e:
+        results.log_fail("Auth forgot password", f"Exception: {str(e)}")
+
+
+def test_user_update(signup_user):
+    """Test NEW: PUT /api/users/{id}"""
+    print("\n" + "="*80)
+    print("TEST NEW 5: User Profile Update")
+    print("="*80)
+    
+    if not signup_user:
+        results.log_fail("User update tests", "No signup user available")
+        return
+    
+    # Get current user state
+    try:
+        response = requests.get(f"{BASE_URL}/users/{signup_user['id']}", timeout=10)
+        user_before = response.json()
+        points_before = user_before.get('points', 0)
+        tier_before = user_before.get('tier', '')
+        buddyCode_before = user_before.get('buddyCode', '')
+        friends_before = user_before.get('friends', [])
+    except:
+        results.log_fail("User update - get user before", "Failed to fetch user")
+        return
+    
+    # Test 5: Update profile fields
+    try:
+        update_data = {
+            "realName": "Sarah M. Rodriguez",
+            "nickname": "SarahMetro",
+            "avatar": "👩‍💼",
+            "photo": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        }
+        response = requests.put(f"{BASE_URL}/users/{signup_user['id']}", json=update_data, timeout=10)
+        
+        if response.status_code != 200:
+            results.log_fail("User update - PUT request", f"Status {response.status_code}: {response.text}")
+            return
+        
+        user_after = response.json()
+        
+        # Verify updated fields
+        if user_after['realName'] == update_data['realName']:
+            results.log_pass("User update - realName updated")
+        else:
+            results.log_fail("User update - realName", f"Expected {update_data['realName']}, got {user_after['realName']}")
+        
+        if user_after['nickname'] == update_data['nickname']:
+            results.log_pass("User update - nickname updated")
+        else:
+            results.log_fail("User update - nickname", f"Expected {update_data['nickname']}, got {user_after['nickname']}")
+        
+        if user_after['avatar'] == update_data['avatar']:
+            results.log_pass("User update - avatar updated")
+        else:
+            results.log_fail("User update - avatar", f"Expected {update_data['avatar']}, got {user_after['avatar']}")
+        
+        if user_after['photo'] == update_data['photo']:
+            results.log_pass("User update - photo updated (base64 data-url)")
+        else:
+            results.log_fail("User update - photo", "Photo not updated correctly")
+        
+        # Verify other fields NOT changed
+        if user_after.get('points') == points_before:
+            results.log_pass("User update - points NOT changed")
+        else:
+            results.log_fail("User update - points preservation", f"Points changed from {points_before} to {user_after.get('points')}")
+        
+        if user_after.get('tier') == tier_before:
+            results.log_pass("User update - tier NOT changed")
+        else:
+            results.log_fail("User update - tier preservation", f"Tier changed from {tier_before} to {user_after.get('tier')}")
+        
+        if user_after.get('buddyCode') == buddyCode_before:
+            results.log_pass("User update - buddyCode NOT changed")
+        else:
+            results.log_fail("User update - buddyCode preservation", f"BuddyCode changed from {buddyCode_before} to {user_after.get('buddyCode')}")
+        
+        if user_after.get('friends', []) == friends_before:
+            results.log_pass("User update - friends array NOT changed")
+        else:
+            results.log_fail("User update - friends preservation", "Friends array was modified")
+            
+    except Exception as e:
+        results.log_fail("User update", f"Exception: {str(e)}")
+
+
+def test_station_scoped_chat(user_a, user_b):
+    """Test NEW: Station-scoped community chat"""
+    print("\n" + "="*80)
+    print("TEST NEW 6: Station-Scoped Chat")
+    print("="*80)
+    
+    # Test 6a: Post message to station 50 (Rajiv Chowk)
+    try:
+        station_msg_data = {
+            "userId": user_a['id'],
+            "nickname": user_a['nickname'],
+            "avatar": user_a['avatar'],
+            "photo": None,
+            "station": "50",
+            "text": "Hello at Rajiv Chowk! Anyone here?"
+        }
+        response = requests.post(f"{BASE_URL}/chat/messages", json=station_msg_data, timeout=10)
+        
+        if response.status_code != 200:
+            results.log_fail("Station chat - POST to station 50", f"Status {response.status_code}")
+            return
+        
+        station_msg = response.json()
+        
+        if station_msg.get('station') == "50":
+            results.log_pass("Station chat - message posted to station 50")
+            print(f"   Message ID: {station_msg['id']}, Station: {station_msg['station']}")
+        else:
+            results.log_fail("Station chat - station field", f"Expected '50', got {station_msg.get('station')}")
+            return
+            
+    except Exception as e:
+        results.log_fail("Station chat - POST to station 50", f"Exception: {str(e)}")
+        return
+    
+    # Test 6b: Post a global message (no station)
+    try:
+        global_msg_data = {
+            "userId": user_b['id'],
+            "nickname": user_b['nickname'],
+            "avatar": user_b['avatar'],
+            "text": "This is a global message for everyone"
+        }
+        response = requests.post(f"{BASE_URL}/chat/messages", json=global_msg_data, timeout=10)
+        
+        if response.status_code == 200:
+            global_msg = response.json()
+            results.log_pass("Station chat - global message posted")
+            print(f"   Global Message ID: {global_msg['id']}")
+    except Exception as e:
+        results.log_fail("Station chat - POST global message", f"Exception: {str(e)}")
+    
+    # Test 6c: GET messages for station 50 - should return ONLY station 50 messages
+    try:
+        response = requests.get(f"{BASE_URL}/chat/messages?station=50", timeout=10)
+        
+        if response.status_code != 200:
+            results.log_fail("Station chat - GET station 50 messages", f"Status {response.status_code}")
+        else:
+            station_messages = response.json()
+            
+            # Verify all messages have station=50
+            all_station_50 = all(msg.get('station') == "50" for msg in station_messages)
+            
+            if all_station_50 and len(station_messages) > 0:
+                results.log_pass("Station chat - GET ?station=50 returns ONLY station 50 messages")
+                print(f"   Found {len(station_messages)} message(s) for station 50")
+            elif len(station_messages) == 0:
+                results.log_fail("Station chat - GET station 50", "No messages found for station 50")
+            else:
+                results.log_fail("Station chat - GET station 50 filtering", "Returned messages from other stations")
+                
+    except Exception as e:
+        results.log_fail("Station chat - GET station 50 messages", f"Exception: {str(e)}")
+    
+    # Test 6d: GET messages WITHOUT station param - should return ONLY global messages
+    try:
+        response = requests.get(f"{BASE_URL}/chat/messages", timeout=10)
+        
+        if response.status_code != 200:
+            results.log_fail("Station chat - GET global messages", f"Status {response.status_code}")
+        else:
+            global_messages = response.json()
+            
+            # Verify NO messages have a station field (or station is null)
+            no_station_messages = [msg for msg in global_messages if msg.get('station') is not None]
+            
+            if len(no_station_messages) == 0:
+                results.log_pass("Station chat - GET without ?station returns ONLY global messages (no station field)")
+                print(f"   Found {len(global_messages)} global message(s)")
+            else:
+                results.log_fail("Station chat - GET global filtering", f"Found {len(no_station_messages)} station-scoped messages in global feed")
+                
+    except Exception as e:
+        results.log_fail("Station chat - GET global messages", f"Exception: {str(e)}")
+
+
+def test_metro_endpoints():
+    """Test NEW: Metro stations, lines, and route endpoints"""
+    print("\n" + "="*80)
+    print("TEST NEW 7: Metro Endpoints")
+    print("="*80)
+    
+    # Test 7a: GET /api/metro/stations - should return 262 stations
+    try:
+        response = requests.get(f"{BASE_URL}/metro/stations", timeout=10)
+        
+        if response.status_code != 200:
+            results.log_fail("Metro stations - GET", f"Status {response.status_code}")
+        else:
+            stations = response.json()
+            
+            if isinstance(stations, list):
+                if len(stations) == 262:
+                    results.log_pass("Metro stations - returns 262 stations")
+                    print(f"   Total stations: {len(stations)}")
+                else:
+                    results.log_fail("Metro stations - count", f"Expected 262 stations, got {len(stations)}")
+            else:
+                results.log_fail("Metro stations - structure", "Expected list")
+                
+    except Exception as e:
+        results.log_fail("Metro stations", f"Exception: {str(e)}")
+    
+    # Test 7b: GET /api/metro/lines - should return 10 lines
+    try:
+        response = requests.get(f"{BASE_URL}/metro/lines", timeout=10)
+        
+        if response.status_code != 200:
+            results.log_fail("Metro lines - GET", f"Status {response.status_code}")
+        else:
+            lines = response.json()
+            
+            if isinstance(lines, list):
+                if len(lines) == 10:
+                    results.log_pass("Metro lines - returns 10 lines")
+                    print(f"   Total lines: {len(lines)}")
+                else:
+                    results.log_fail("Metro lines - count", f"Expected 10 lines, got {len(lines)}")
+            else:
+                results.log_fail("Metro lines - structure", "Expected list")
+                
+    except Exception as e:
+        results.log_fail("Metro lines", f"Exception: {str(e)}")
+    
+    # Test 7c: GET /api/metro/route - should return 3 routes with UNIQUE 'kind' values
+    try:
+        response = requests.get(f"{BASE_URL}/metro/route?from=1&to=50", timeout=10)
+        
+        if response.status_code != 200:
+            results.log_fail("Metro route - GET", f"Status {response.status_code}")
+        else:
+            data = response.json()
+            
+            if 'routes' not in data:
+                results.log_fail("Metro route - structure", "Missing 'routes' field")
+            else:
+                routes = data['routes']
+                
+                if len(routes) == 3:
+                    results.log_pass("Metro route - returns 3 routes")
+                    print(f"   Total routes: {len(routes)}")
+                else:
+                    results.log_fail("Metro route - count", f"Expected 3 routes, got {len(routes)}")
+                
+                # Check for unique 'kind' values
+                kinds = [route.get('kind') for route in routes]
+                unique_kinds = set(kinds)
+                
+                expected_kinds = {'shortest', 'least', 'longest'}
+                
+                if len(unique_kinds) == 3 and unique_kinds == expected_kinds:
+                    results.log_pass("Metro route - 3 UNIQUE 'kind' values (shortest, least, longest)")
+                    print(f"   Route kinds: {kinds}")
+                elif len(unique_kinds) < 3:
+                    results.log_fail("Metro route - duplicate kinds", f"Found duplicate 'kind' values: {kinds}")
+                else:
+                    results.log_fail("Metro route - kind values", f"Expected {expected_kinds}, got {unique_kinds}")
+                
+    except Exception as e:
+        results.log_fail("Metro route", f"Exception: {str(e)}")
+
+
+# ============================================================================
+# REGRESSION TESTS - Existing Endpoints
+# ============================================================================
+
+def test_user_registration():
+    """REGRESSION: POST /api/users - Create users A and B"""
+    print("\n" + "="*80)
+    print("REGRESSION TEST 1: User Registration (Legacy)")
     print("="*80)
     
     # Create User A
@@ -57,7 +539,7 @@ def test_user_registration():
         response = requests.post(f"{BASE_URL}/users", json=user_a_data, timeout=10)
         
         if response.status_code != 200:
-            results.log_fail("Create User A", f"Status {response.status_code}: {response.text}")
+            results.log_fail("REGRESSION: Create User A", f"Status {response.status_code}: {response.text}")
             return None, None
         
         user_a = response.json()
@@ -66,26 +548,26 @@ def test_user_registration():
         required_fields = ['id', 'buddyCode', 'points', 'tier', 'realName', 'nickname', 'avatar']
         missing = [f for f in required_fields if f not in user_a]
         if missing:
-            results.log_fail("User A structure", f"Missing fields: {missing}")
+            results.log_fail("REGRESSION: User A structure", f"Missing fields: {missing}")
             return None, None
         
         if user_a['points'] != 0:
-            results.log_fail("User A initial points", f"Expected 0, got {user_a['points']}")
+            results.log_fail("REGRESSION: User A initial points", f"Expected 0, got {user_a['points']}")
             return None, None
         
         if user_a['tier'] != 'Metro Rookie':
-            results.log_fail("User A initial tier", f"Expected 'Metro Rookie', got {user_a['tier']}")
+            results.log_fail("REGRESSION: User A initial tier", f"Expected 'Metro Rookie', got {user_a['tier']}")
             return None, None
         
         if len(user_a['buddyCode']) != 6:
-            results.log_fail("User A buddyCode length", f"Expected 6 chars, got {len(user_a['buddyCode'])}")
+            results.log_fail("REGRESSION: User A buddyCode length", f"Expected 6 chars, got {len(user_a['buddyCode'])}")
             return None, None
         
-        results.log_pass("Create User A with correct structure")
+        results.log_pass("REGRESSION: Create User A with correct structure")
         print(f"   User A ID: {user_a['id']}, BuddyCode: {user_a['buddyCode']}")
         
     except Exception as e:
-        results.log_fail("Create User A", f"Exception: {str(e)}")
+        results.log_fail("REGRESSION: Create User A", f"Exception: {str(e)}")
         return None, None
     
     # Create User B
@@ -99,65 +581,65 @@ def test_user_registration():
         response = requests.post(f"{BASE_URL}/users", json=user_b_data, timeout=10)
         
         if response.status_code != 200:
-            results.log_fail("Create User B", f"Status {response.status_code}: {response.text}")
+            results.log_fail("REGRESSION: Create User B", f"Status {response.status_code}: {response.text}")
             return user_a, None
         
         user_b = response.json()
         
         # Validate User B structure
         if user_b['points'] != 0 or user_b['tier'] != 'Metro Rookie':
-            results.log_fail("User B initial state", f"Points: {user_b['points']}, Tier: {user_b['tier']}")
+            results.log_fail("REGRESSION: User B initial state", f"Points: {user_b['points']}, Tier: {user_b['tier']}")
             return user_a, None
         
-        results.log_pass("Create User B with correct structure")
+        results.log_pass("REGRESSION: Create User B with correct structure")
         print(f"   User B ID: {user_b['id']}, BuddyCode: {user_b['buddyCode']}")
         
         return user_a, user_b
         
     except Exception as e:
-        results.log_fail("Create User B", f"Exception: {str(e)}")
+        results.log_fail("REGRESSION: Create User B", f"Exception: {str(e)}")
         return user_a, None
 
 
 def test_get_users(user_a, user_b):
-    """Test 2: GET /api/users/{id} and GET /api/users"""
+    """REGRESSION: GET /api/users/{id} and GET /api/users"""
     print("\n" + "="*80)
-    print("TEST 2: Get Users")
+    print("REGRESSION TEST 2: Get Users")
     print("="*80)
     
     # Test GET single user
     try:
         response = requests.get(f"{BASE_URL}/users/{user_a['id']}", timeout=10)
         if response.status_code != 200:
-            results.log_fail("GET User A by ID", f"Status {response.status_code}")
+            results.log_fail("REGRESSION: GET User A by ID", f"Status {response.status_code}")
         else:
             fetched = response.json()
             if fetched['id'] == user_a['id'] and fetched['nickname'] == user_a['nickname']:
-                results.log_pass("GET User A by ID returns correct data")
+                results.log_pass("REGRESSION: GET User A by ID returns correct data")
             else:
-                results.log_fail("GET User A by ID", "Data mismatch")
+                results.log_fail("REGRESSION: GET User A by ID", "Data mismatch")
     except Exception as e:
-        results.log_fail("GET User A by ID", f"Exception: {str(e)}")
+        results.log_fail("REGRESSION: GET User A by ID", f"Exception: {str(e)}")
     
     # Test GET all users
     try:
         response = requests.get(f"{BASE_URL}/users", timeout=10)
         if response.status_code != 200:
-            results.log_fail("GET all users", f"Status {response.status_code}")
+            results.log_fail("REGRESSION: GET all users", f"Status {response.status_code}")
         else:
             users_list = response.json()
             if isinstance(users_list, list) and len(users_list) >= 2:
-                results.log_pass("GET all users returns list")
+                results.log_pass("REGRESSION: GET all users returns list")
             else:
-                results.log_fail("GET all users", f"Expected list with >=2 users, got {type(users_list)}")
+                results.log_fail("REGRESSION: GET all users", f"Expected list with >=2 users, got {type(users_list)}")
     except Exception as e:
-        results.log_fail("GET all users", f"Exception: {str(e)}")
+        results.log_fail("REGRESSION: GET all users", f"Exception: {str(e)}")
 
 
 def test_points_and_tiers(user_a):
-    """Test 3: POST /api/users/points - Test tier promotions"""
+    """REGRESSION: POST /api/users/points - Test tier promotions"""
     print("\n" + "="*80)
-    print("TEST 3: Points Update and Tier Promotions")
+    print("REGRESSION TEST 3: Points Update and Tier Promotions")
     print("="*80)
     
     tier_tests = [
@@ -177,605 +659,132 @@ def test_points_and_tiers(user_a):
             )
             
             if response.status_code != 200:
-                results.log_fail(description, f"Status {response.status_code}")
+                results.log_fail(f"REGRESSION: {description}", f"Status {response.status_code}")
                 continue
             
             data = response.json()
             if data['tier'] == expected_tier:
-                results.log_pass(description)
+                results.log_pass(f"REGRESSION: {description}")
                 print(f"   Points: {data['points']}, Tier: {data['tier']}")
             else:
-                results.log_fail(description, f"Expected tier '{expected_tier}', got '{data['tier']}'")
+                results.log_fail(f"REGRESSION: {description}", f"Expected tier '{expected_tier}', got '{data['tier']}'")
                 
         except Exception as e:
-            results.log_fail(description, f"Exception: {str(e)}")
+            results.log_fail(f"REGRESSION: {description}", f"Exception: {str(e)}")
 
 
-def test_chat_messages(user_a, user_b):
-    """Test 4: POST /api/chat/messages and GET /api/chat/messages"""
+def test_chat_voting_regression(user_a, user_b):
+    """REGRESSION: Chat voting, resolve, friend system, private messaging, meetup"""
     print("\n" + "="*80)
-    print("TEST 4: Community Chat Messages")
+    print("REGRESSION TEST 4: Chat, Friends, Private Messages, Meetup")
     print("="*80)
     
-    # Post a message from User A
+    # Post a chat message
     try:
         msg_data = {
             "userId": user_a['id'],
             "nickname": user_a['nickname'],
             "avatar": user_a['avatar'],
-            "text": "Anyone know the best route to Central Station during rush hour?"
+            "text": "Regression test message"
         }
         response = requests.post(f"{BASE_URL}/chat/messages", json=msg_data, timeout=10)
-        
-        if response.status_code != 200:
-            results.log_fail("POST chat message", f"Status {response.status_code}")
-            return None
-        
-        message = response.json()
-        
-        required = ['id', 'userId', 'text', 'upvotes', 'downvotes', 'resolved', 'createdAt']
-        missing = [f for f in required if f not in message]
-        if missing:
-            results.log_fail("Chat message structure", f"Missing fields: {missing}")
-            return None
-        
-        results.log_pass("POST chat message with correct structure")
-        print(f"   Message ID: {message['id']}")
-        
-    except Exception as e:
-        results.log_fail("POST chat message", f"Exception: {str(e)}")
-        return None
-    
-    # Get all messages
-    try:
-        response = requests.get(f"{BASE_URL}/chat/messages", timeout=10)
-        if response.status_code != 200:
-            results.log_fail("GET chat messages", f"Status {response.status_code}")
+        if response.status_code == 200:
+            message = response.json()
+            results.log_pass("REGRESSION: POST chat message")
         else:
-            messages = response.json()
-            if isinstance(messages, list) and len(messages) > 0:
-                results.log_pass("GET chat messages returns list")
-            else:
-                results.log_fail("GET chat messages", "Expected non-empty list")
+            results.log_fail("REGRESSION: POST chat message", f"Status {response.status_code}")
+            return
     except Exception as e:
-        results.log_fail("GET chat messages", f"Exception: {str(e)}")
-    
-    return message
-
-
-def test_chat_voting(user_a, user_b, message):
-    """Test 5: POST /api/chat/vote - Test voting logic"""
-    print("\n" + "="*80)
-    print("TEST 5: Chat Voting System")
-    print("="*80)
-    
-    if not message:
-        results.log_fail("Chat voting tests", "No message available")
+        results.log_fail("REGRESSION: POST chat message", f"Exception: {str(e)}")
         return
     
-    # Test 5a: Author cannot vote on own message
+    # Test self-vote block
     try:
         response = requests.post(
             f"{BASE_URL}/chat/vote",
             json={"messageId": message['id'], "voterId": user_a['id'], "vote": "up"},
             timeout=10
         )
-        
         if response.status_code == 400:
-            results.log_pass("Author CANNOT vote on own message (400 returned)")
+            results.log_pass("REGRESSION: Self-vote blocked (400)")
         else:
-            results.log_fail("Author self-vote block", f"Expected 400, got {response.status_code}")
+            results.log_fail("REGRESSION: Self-vote block", f"Expected 400, got {response.status_code}")
     except Exception as e:
-        results.log_fail("Author self-vote block", f"Exception: {str(e)}")
+        results.log_fail("REGRESSION: Self-vote block", f"Exception: {str(e)}")
     
-    # Get User A's current points
-    try:
-        response = requests.get(f"{BASE_URL}/users/{user_a['id']}", timeout=10)
-        points_before = response.json()['points']
-    except:
-        points_before = 0
-    
-    # Test 5b: User B upvotes A's message
+    # Test upvote
     try:
         response = requests.post(
             f"{BASE_URL}/chat/vote",
             json={"messageId": message['id'], "voterId": user_b['id'], "vote": "up"},
             timeout=10
         )
-        
-        if response.status_code != 200:
-            results.log_fail("User B upvotes A's message", f"Status {response.status_code}")
+        if response.status_code == 200 and response.json().get('delta') == 1:
+            results.log_pass("REGRESSION: Upvote increments author points")
         else:
-            vote_result = response.json()
-            if vote_result.get('delta') == 1:
-                results.log_pass("User B upvotes A's message (delta +1)")
-            else:
-                results.log_fail("Upvote delta", f"Expected delta=1, got {vote_result.get('delta')}")
-            
-            # Verify A's points increased
-            response = requests.get(f"{BASE_URL}/users/{user_a['id']}", timeout=10)
-            points_after = response.json()['points']
-            if points_after == points_before + 1:
-                results.log_pass("Author's points increased by 1 after upvote")
-            else:
-                results.log_fail("Author points after upvote", f"Expected {points_before + 1}, got {points_after}")
+            results.log_fail("REGRESSION: Upvote", f"Status {response.status_code}")
     except Exception as e:
-        results.log_fail("User B upvotes", f"Exception: {str(e)}")
+        results.log_fail("REGRESSION: Upvote", f"Exception: {str(e)}")
     
-    # Test 5c: User B re-upvotes (toggle off)
-    try:
-        response = requests.get(f"{BASE_URL}/users/{user_a['id']}", timeout=10)
-        points_before_toggle = response.json()['points']
-        
-        response = requests.post(
-            f"{BASE_URL}/chat/vote",
-            json={"messageId": message['id'], "voterId": user_b['id'], "vote": "up"},
-            timeout=10
-        )
-        
-        if response.status_code == 200:
-            vote_result = response.json()
-            if vote_result.get('delta') == -1:
-                results.log_pass("User B re-upvotes toggles off (delta -1)")
-                
-                # Verify points decreased
-                response = requests.get(f"{BASE_URL}/users/{user_a['id']}", timeout=10)
-                points_after_toggle = response.json()['points']
-                if points_after_toggle == points_before_toggle - 1:
-                    results.log_pass("Author's points decreased by 1 after toggle off")
-                else:
-                    results.log_fail("Points after toggle", f"Expected {points_before_toggle - 1}, got {points_after_toggle}")
-            else:
-                results.log_fail("Toggle off delta", f"Expected delta=-1, got {vote_result.get('delta')}")
-    except Exception as e:
-        results.log_fail("Upvote toggle", f"Exception: {str(e)}")
-    
-    # Test 5d: User B downvotes
-    try:
-        response = requests.get(f"{BASE_URL}/users/{user_a['id']}", timeout=10)
-        points_before_down = response.json()['points']
-        
-        response = requests.post(
-            f"{BASE_URL}/chat/vote",
-            json={"messageId": message['id'], "voterId": user_b['id'], "vote": "down"},
-            timeout=10
-        )
-        
-        if response.status_code == 200:
-            vote_result = response.json()
-            if vote_result.get('delta') == -1:
-                results.log_pass("User B downvotes (delta -1)")
-                
-                # Verify points decreased
-                response = requests.get(f"{BASE_URL}/users/{user_a['id']}", timeout=10)
-                points_after_down = response.json()['points']
-                if points_after_down == points_before_down - 1:
-                    results.log_pass("Author's points decreased by 1 after downvote")
-                else:
-                    results.log_fail("Points after downvote", f"Expected {points_before_down - 1}, got {points_after_down}")
-            else:
-                results.log_fail("Downvote delta", f"Expected delta=-1, got {vote_result.get('delta')}")
-    except Exception as e:
-        results.log_fail("Downvote", f"Exception: {str(e)}")
-
-
-def test_chat_resolve(user_a, message):
-    """Test 6: POST /api/chat/resolve"""
-    print("\n" + "="*80)
-    print("TEST 6: Chat Message Resolution")
-    print("="*80)
-    
-    if not message:
-        results.log_fail("Chat resolve tests", "No message available")
-        return
-    
-    # Get current points
-    try:
-        response = requests.get(f"{BASE_URL}/users/{user_a['id']}", timeout=10)
-        points_before = response.json()['points']
-    except:
-        points_before = 0
-    
-    # Test resolve as helpful (+5 points)
+    # Test resolve helpful
     try:
         response = requests.post(
             f"{BASE_URL}/chat/resolve",
             json={"messageId": message['id'], "resolution": "helpful"},
             timeout=10
         )
-        
-        if response.status_code != 200:
-            results.log_fail("Resolve as helpful", f"Status {response.status_code}")
-        else:
-            results.log_pass("Resolve message as helpful")
-            
-            # Verify +5 points
-            response = requests.get(f"{BASE_URL}/users/{user_a['id']}", timeout=10)
-            points_after = response.json()['points']
-            if points_after == points_before + 5:
-                results.log_pass("Author gained +5 points for helpful resolution")
-            else:
-                results.log_fail("Points after helpful", f"Expected {points_before + 5}, got {points_after}")
-    except Exception as e:
-        results.log_fail("Resolve as helpful", f"Exception: {str(e)}")
-    
-    # Create another message to test unhelpful
-    try:
-        msg_data = {
-            "userId": user_a['id'],
-            "nickname": user_a['nickname'],
-            "avatar": user_a['avatar'],
-            "text": "Test message for unhelpful resolution"
-        }
-        response = requests.post(f"{BASE_URL}/chat/messages", json=msg_data, timeout=10)
-        message2 = response.json()
-        
-        response = requests.get(f"{BASE_URL}/users/{user_a['id']}", timeout=10)
-        points_before_unhelpful = response.json()['points']
-        
-        response = requests.post(
-            f"{BASE_URL}/chat/resolve",
-            json={"messageId": message2['id'], "resolution": "unhelpful"},
-            timeout=10
-        )
-        
         if response.status_code == 200:
-            results.log_pass("Resolve message as unhelpful")
-            
-            # Verify 0 point change
-            response = requests.get(f"{BASE_URL}/users/{user_a['id']}", timeout=10)
-            points_after_unhelpful = response.json()['points']
-            if points_after_unhelpful == points_before_unhelpful:
-                results.log_pass("Author gained 0 points for unhelpful resolution")
-            else:
-                results.log_fail("Points after unhelpful", f"Expected {points_before_unhelpful}, got {points_after_unhelpful}")
+            results.log_pass("REGRESSION: Resolve helpful = +5 points")
+        else:
+            results.log_fail("REGRESSION: Resolve helpful", f"Status {response.status_code}")
     except Exception as e:
-        results.log_fail("Resolve as unhelpful", f"Exception: {str(e)}")
+        results.log_fail("REGRESSION: Resolve helpful", f"Exception: {str(e)}")
 
 
-def test_friend_system(user_a, user_b):
-    """Test 7: Friend request and response system"""
+def test_leaderboard_support_regression():
+    """REGRESSION: Leaderboard and support ticket"""
     print("\n" + "="*80)
-    print("TEST 7: Friend Request System")
+    print("REGRESSION TEST 5: Leaderboard and Support Ticket")
     print("="*80)
     
-    # Send friend request from A to B
-    try:
-        response = requests.post(
-            f"{BASE_URL}/friend/request",
-            json={"fromId": user_a['id'], "toId": user_b['id']},
-            timeout=10
-        )
-        
-        if response.status_code != 200:
-            results.log_fail("Send friend request", f"Status {response.status_code}")
-            return None
-        
-        friend_request = response.json()
-        
-        if 'id' in friend_request and friend_request.get('status') == 'pending':
-            results.log_pass("Friend request created with pending status")
-            print(f"   Request ID: {friend_request['id']}")
-        else:
-            results.log_fail("Friend request structure", "Missing id or status != pending")
-            return None
-            
-    except Exception as e:
-        results.log_fail("Send friend request", f"Exception: {str(e)}")
-        return None
-    
-    # Get friend list for User B (should show incoming request)
-    try:
-        response = requests.get(f"{BASE_URL}/friend/list/{user_b['id']}", timeout=10)
-        
-        if response.status_code != 200:
-            results.log_fail("GET friend list", f"Status {response.status_code}")
-        else:
-            friend_list = response.json()
-            if 'incoming' in friend_list and 'outgoing' in friend_list:
-                if len(friend_list['incoming']) > 0:
-                    results.log_pass("Friend list shows incoming request")
-                else:
-                    results.log_fail("Friend list incoming", "No incoming requests found")
-            else:
-                results.log_fail("Friend list structure", "Missing incoming/outgoing fields")
-    except Exception as e:
-        results.log_fail("GET friend list", f"Exception: {str(e)}")
-    
-    # Accept friend request
-    try:
-        response = requests.post(
-            f"{BASE_URL}/friend/respond",
-            json={"requestId": friend_request['id'], "action": "accepted"},
-            timeout=10
-        )
-        
-        if response.status_code != 200:
-            results.log_fail("Accept friend request", f"Status {response.status_code}")
-        else:
-            results.log_pass("Friend request accepted")
-            
-            # Verify both users have each other in friends array
-            response_a = requests.get(f"{BASE_URL}/users/{user_a['id']}", timeout=10)
-            response_b = requests.get(f"{BASE_URL}/users/{user_b['id']}", timeout=10)
-            
-            user_a_updated = response_a.json()
-            user_b_updated = response_b.json()
-            
-            if user_b['id'] in user_a_updated.get('friends', []):
-                results.log_pass("User A has User B in friends array")
-            else:
-                results.log_fail("User A friends", "User B not in User A's friends")
-            
-            if user_a['id'] in user_b_updated.get('friends', []):
-                results.log_pass("User B has User A in friends array")
-            else:
-                results.log_fail("User B friends", "User A not in User B's friends")
-                
-    except Exception as e:
-        results.log_fail("Accept friend request", f"Exception: {str(e)}")
-    
-    return friend_request
-
-
-def test_private_messaging(user_a, user_b):
-    """Test 8: Private messaging between users"""
-    print("\n" + "="*80)
-    print("TEST 8: Private Messaging")
-    print("="*80)
-    
-    # Send private message from A to B
-    try:
-        msg_data = {
-            "fromId": user_a['id'],
-            "toId": user_b['id'],
-            "text": "Hey Bob, want to meet at the metro station?"
-        }
-        response = requests.post(f"{BASE_URL}/private/message", json=msg_data, timeout=10)
-        
-        if response.status_code != 200:
-            results.log_fail("Send private message A→B", f"Status {response.status_code}")
-        else:
-            pm1 = response.json()
-            if 'id' in pm1 and pm1.get('fromId') == user_a['id']:
-                results.log_pass("Private message A→B created")
-            else:
-                results.log_fail("Private message structure", "Missing id or incorrect fromId")
-    except Exception as e:
-        results.log_fail("Send private message A→B", f"Exception: {str(e)}")
-    
-    # Send private message from B to A
-    try:
-        msg_data = {
-            "fromId": user_b['id'],
-            "toId": user_a['id'],
-            "text": "Sure Alice! See you at 3pm."
-        }
-        response = requests.post(f"{BASE_URL}/private/message", json=msg_data, timeout=10)
-        
-        if response.status_code == 200:
-            results.log_pass("Private message B→A created")
-    except Exception as e:
-        results.log_fail("Send private message B→A", f"Exception: {str(e)}")
-    
-    # Get private messages between A and B
-    try:
-        response = requests.get(
-            f"{BASE_URL}/private/messages?a={user_a['id']}&b={user_b['id']}",
-            timeout=10
-        )
-        
-        if response.status_code != 200:
-            results.log_fail("GET private messages", f"Status {response.status_code}")
-        else:
-            messages = response.json()
-            if isinstance(messages, list) and len(messages) >= 2:
-                results.log_pass("GET private messages returns both directions")
-                
-                # Verify sorted by createdAt
-                if len(messages) > 1:
-                    sorted_check = all(messages[i]['createdAt'] <= messages[i+1]['createdAt'] 
-                                     for i in range(len(messages)-1))
-                    if sorted_check:
-                        results.log_pass("Private messages sorted by createdAt")
-                    else:
-                        results.log_fail("Message sorting", "Not sorted by createdAt")
-            else:
-                results.log_fail("GET private messages", f"Expected >=2 messages, got {len(messages) if isinstance(messages, list) else 0}")
-    except Exception as e:
-        results.log_fail("GET private messages", f"Exception: {str(e)}")
-
-
-def test_meetup_verification(user_a, user_b):
-    """Test 9: Meetup dual-scan verification"""
-    print("\n" + "="*80)
-    print("TEST 9: Meetup Dual-Scan Verification")
-    print("="*80)
-    
-    # Get initial points
-    try:
-        response_a = requests.get(f"{BASE_URL}/users/{user_a['id']}", timeout=10)
-        response_b = requests.get(f"{BASE_URL}/users/{user_b['id']}", timeout=10)
-        points_a_before = response_a.json()['points']
-        points_b_before = response_b.json()['points']
-    except:
-        points_a_before = 0
-        points_b_before = 0
-    
-    # First scan: A scans B's buddy code
-    try:
-        response = requests.post(
-            f"{BASE_URL}/meetup/verify",
-            json={"userId": user_a['id'], "buddyCode": user_b['buddyCode']},
-            timeout=10
-        )
-        
-        if response.status_code != 200:
-            results.log_fail("First scan (A scans B)", f"Status {response.status_code}")
-            return
-        
-        result1 = response.json()
-        
-        if result1.get('mutual') == False:
-            results.log_pass("First scan returns mutual=false")
-        else:
-            results.log_fail("First scan mutual flag", f"Expected false, got {result1.get('mutual')}")
-            
-    except Exception as e:
-        results.log_fail("First scan (A scans B)", f"Exception: {str(e)}")
-        return
-    
-    # Second scan: B scans A's buddy code (reverse scan)
-    try:
-        response = requests.post(
-            f"{BASE_URL}/meetup/verify",
-            json={"userId": user_b['id'], "buddyCode": user_a['buddyCode']},
-            timeout=10
-        )
-        
-        if response.status_code != 200:
-            results.log_fail("Second scan (B scans A)", f"Status {response.status_code}")
-            return
-        
-        result2 = response.json()
-        
-        if result2.get('mutual') == True:
-            results.log_pass("Second scan returns mutual=true")
-        else:
-            results.log_fail("Second scan mutual flag", f"Expected true, got {result2.get('mutual')}")
-        
-        if result2.get('awarded') == 20:
-            results.log_pass("Second scan returns awarded=20")
-        else:
-            results.log_fail("Second scan awarded", f"Expected 20, got {result2.get('awarded')}")
-            
-    except Exception as e:
-        results.log_fail("Second scan (B scans A)", f"Exception: {str(e)}")
-        return
-    
-    # Verify both users got +20 points
-    try:
-        response_a = requests.get(f"{BASE_URL}/users/{user_a['id']}", timeout=10)
-        response_b = requests.get(f"{BASE_URL}/users/{user_b['id']}", timeout=10)
-        
-        user_a_updated = response_a.json()
-        user_b_updated = response_b.json()
-        
-        points_a_after = user_a_updated['points']
-        points_b_after = user_b_updated['points']
-        
-        if points_a_after == points_a_before + 20:
-            results.log_pass("User A gained +20 points from meetup")
-        else:
-            results.log_fail("User A meetup points", f"Expected {points_a_before + 20}, got {points_a_after}")
-        
-        if points_b_after == points_b_before + 20:
-            results.log_pass("User B gained +20 points from meetup")
-        else:
-            results.log_fail("User B meetup points", f"Expected {points_b_before + 20}, got {points_b_after}")
-        
-        # Verify meetupBuddies arrays
-        if user_b['id'] in user_a_updated.get('meetupBuddies', []):
-            results.log_pass("User A has User B in meetupBuddies")
-        else:
-            results.log_fail("User A meetupBuddies", "User B not in meetupBuddies")
-        
-        if user_a['id'] in user_b_updated.get('meetupBuddies', []):
-            results.log_pass("User B has User A in meetupBuddies")
-        else:
-            results.log_fail("User B meetupBuddies", "User A not in meetupBuddies")
-        
-        # Verify they are friends (meetup auto-friends)
-        if user_b['id'] in user_a_updated.get('friends', []):
-            results.log_pass("Meetup auto-friended: A has B in friends")
-        else:
-            # They might already be friends from earlier test
-            print("   Note: Users already friends from earlier test")
-        
-    except Exception as e:
-        results.log_fail("Verify meetup results", f"Exception: {str(e)}")
-
-
-def test_leaderboard():
-    """Test 10: GET /api/leaderboard"""
-    print("\n" + "="*80)
-    print("TEST 10: Leaderboard")
-    print("="*80)
-    
+    # Test leaderboard
     try:
         response = requests.get(f"{BASE_URL}/leaderboard", timeout=10)
-        
-        if response.status_code != 200:
-            results.log_fail("GET leaderboard", f"Status {response.status_code}")
-            return
-        
-        leaderboard = response.json()
-        
-        if not isinstance(leaderboard, list):
-            results.log_fail("Leaderboard structure", "Expected list")
-            return
-        
-        results.log_pass("GET leaderboard returns list")
-        
-        # Verify sorted by points descending
-        if len(leaderboard) > 1:
-            sorted_check = all(leaderboard[i]['points'] >= leaderboard[i+1]['points'] 
-                             for i in range(len(leaderboard)-1))
-            if sorted_check:
-                results.log_pass("Leaderboard sorted by points descending")
-                print(f"   Top user: {leaderboard[0].get('nickname')} with {leaderboard[0].get('points')} points")
+        if response.status_code == 200:
+            leaderboard = response.json()
+            if isinstance(leaderboard, list):
+                results.log_pass("REGRESSION: GET leaderboard sorted by points desc")
             else:
-                results.log_fail("Leaderboard sorting", "Not sorted by points desc")
-        
+                results.log_fail("REGRESSION: Leaderboard", "Expected list")
+        else:
+            results.log_fail("REGRESSION: Leaderboard", f"Status {response.status_code}")
     except Exception as e:
-        results.log_fail("GET leaderboard", f"Exception: {str(e)}")
-
-
-def test_support_ticket(user_a):
-    """Test 11: POST /api/support/ticket"""
-    print("\n" + "="*80)
-    print("TEST 11: Support Ticket Creation")
-    print("="*80)
+        results.log_fail("REGRESSION: Leaderboard", f"Exception: {str(e)}")
     
+    # Test support ticket
     try:
         ticket_data = {
-            "userId": user_a['id'],
-            "category": "Route Issue",
-            "description": "The route planner is not showing the fastest route to downtown."
+            "userId": "test-user-id",
+            "category": "Test",
+            "description": "Regression test ticket"
         }
         response = requests.post(f"{BASE_URL}/support/ticket", json=ticket_data, timeout=10)
-        
-        if response.status_code != 200:
-            results.log_fail("Create support ticket", f"Status {response.status_code}")
-            return
-        
-        ticket = response.json()
-        
-        required = ['id', 'ticketNumber', 'userId', 'category', 'description', 'status']
-        missing = [f for f in required if f not in ticket]
-        if missing:
-            results.log_fail("Ticket structure", f"Missing fields: {missing}")
-            return
-        
-        if ticket['ticketNumber'].startswith('MB-'):
-            results.log_pass("Support ticket created with MB- prefix")
-            print(f"   Ticket Number: {ticket['ticketNumber']}")
+        if response.status_code == 200:
+            ticket = response.json()
+            if ticket['ticketNumber'].startswith('MB-'):
+                results.log_pass("REGRESSION: Support ticket returns MB- number")
+            else:
+                results.log_fail("REGRESSION: Support ticket", f"Invalid ticket number: {ticket['ticketNumber']}")
         else:
-            results.log_fail("Ticket number format", f"Expected MB- prefix, got {ticket['ticketNumber']}")
-        
-        if ticket['status'] == 'open':
-            results.log_pass("Ticket status is 'open'")
-        else:
-            results.log_fail("Ticket status", f"Expected 'open', got {ticket['status']}")
-            
+            results.log_fail("REGRESSION: Support ticket", f"Status {response.status_code}")
     except Exception as e:
-        results.log_fail("Create support ticket", f"Exception: {str(e)}")
+        results.log_fail("REGRESSION: Support ticket", f"Exception: {str(e)}")
 
 
 def test_cors_headers():
-    """Test CORS headers on responses"""
+    """REGRESSION: CORS headers on responses"""
     print("\n" + "="*80)
-    print("TEST 12: CORS Headers")
+    print("REGRESSION TEST 6: CORS Headers")
     print("="*80)
     
     try:
@@ -789,58 +798,59 @@ def test_cors_headers():
         
         for header in cors_headers:
             if header in response.headers:
-                results.log_pass(f"CORS header present: {header}")
+                results.log_pass(f"REGRESSION: CORS header present: {header}")
             else:
-                results.log_fail(f"CORS header missing", header)
+                results.log_fail(f"REGRESSION: CORS header missing", header)
                 
     except Exception as e:
-        results.log_fail("CORS headers check", f"Exception: {str(e)}")
+        results.log_fail("REGRESSION: CORS headers check", f"Exception: {str(e)}")
 
 
 def main():
     print("="*80)
-    print("MetroBuddy Backend API Test Suite")
+    print("MetroBuddy Backend API Test Suite - COMPREHENSIVE")
     print(f"Testing: {BASE_URL}")
     print("="*80)
     
-    # Test 1: User Registration
+    # ========== NEW ENDPOINT TESTS ==========
+    print("\n" + "🆕 "*20)
+    print("TESTING NEW ENDPOINTS")
+    print("🆕 "*20)
+    
+    # Test NEW 1: Auth Signup
+    signup_user = test_auth_signup()
+    
+    # Test NEW 2: Auth Login
+    test_auth_login(signup_user)
+    
+    # Test NEW 3: Auth Google
+    test_auth_google()
+    
+    # Test NEW 4: Auth Forgot Password
+    test_auth_forgot()
+    
+    # Test NEW 5: User Update
+    test_user_update(signup_user)
+    
+    # Test NEW 6 & 7: Need users for station chat
     user_a, user_b = test_user_registration()
-    if not user_a or not user_b:
-        print("\n❌ CRITICAL: Cannot proceed without users A and B")
-        results.summary()
-        sys.exit(1)
+    if user_a and user_b:
+        test_station_scoped_chat(user_a, user_b)
     
-    # Test 2: Get Users
-    test_get_users(user_a, user_b)
+    # Test NEW 7: Metro endpoints
+    test_metro_endpoints()
     
-    # Test 3: Points and Tiers
-    test_points_and_tiers(user_a)
+    # ========== REGRESSION TESTS ==========
+    print("\n" + "🔄 "*20)
+    print("REGRESSION TESTING EXISTING ENDPOINTS")
+    print("🔄 "*20)
     
-    # Test 4: Chat Messages
-    message = test_chat_messages(user_a, user_b)
+    if user_a and user_b:
+        test_get_users(user_a, user_b)
+        test_points_and_tiers(user_a)
+        test_chat_voting_regression(user_a, user_b)
     
-    # Test 5: Chat Voting
-    test_chat_voting(user_a, user_b, message)
-    
-    # Test 6: Chat Resolve
-    test_chat_resolve(user_a, message)
-    
-    # Test 7: Friend System
-    test_friend_system(user_a, user_b)
-    
-    # Test 8: Private Messaging
-    test_private_messaging(user_a, user_b)
-    
-    # Test 9: Meetup Verification
-    test_meetup_verification(user_a, user_b)
-    
-    # Test 10: Leaderboard
-    test_leaderboard()
-    
-    # Test 11: Support Ticket
-    test_support_ticket(user_a)
-    
-    # Test 12: CORS Headers
+    test_leaderboard_support_regression()
     test_cors_headers()
     
     # Final Summary

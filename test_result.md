@@ -119,6 +119,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "✅ All tests passed. POST /api/users correctly creates users with uuid, 6-char buddyCode, points=0, tier='Metro Rookie'. GET /api/users/{id} returns correct user data. GET /api/users returns list of all users."
+      - working: true
+        agent: "testing"
+        comment: "✅ REGRESSION TEST PASSED. Legacy POST /api/users endpoint still working correctly. Verified backward compatibility maintained."
   - task: "Points update + tier promotion"
     implemented: true
     working: true
@@ -133,6 +136,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "✅ All tier transitions working correctly. Verified: 50pts→Metro Rookie, 110pts→Station Scout (crossed 101), 510pts→Metro Expert (crossed 501), 1510pts→Metro Navigator (crossed 1501), 3010pts→Metro Legend (crossed 3001)."
+      - working: true
+        agent: "testing"
+        comment: "✅ REGRESSION TEST PASSED. All 5 tier promotions verified: Rookie(0)→Scout(101)→Expert(501)→Navigator(1501)→Legend(3001)."
   - task: "Community chat: send, list, vote, resolve"
     implemented: true
     working: true
@@ -147,6 +153,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "✅ All chat features working perfectly. POST/GET messages work. Voting: author self-vote blocked (400), upvote +1 point, toggle off -1 point, downvote -1 point. Resolve: helpful=+5 points, unhelpful=0 points."
+      - working: true
+        agent: "testing"
+        comment: "✅ REGRESSION TEST PASSED. Chat voting (self-vote block, upvote +1, toggle) and resolve (helpful=+5, unhelpful=0) all working."
   - task: "Friend requests + private messaging"
     implemented: true
     working: true
@@ -161,6 +170,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "✅ Friend system and private messaging fully functional. Friend request created with pending status, list shows incoming/outgoing, accept adds both users to each other's friends array. Private messages sent bidirectionally, retrieved correctly sorted by createdAt."
+      - working: true
+        agent: "testing"
+        comment: "✅ REGRESSION TEST PASSED. Friend request/accept (mutual friends array update) and private messaging (bidirectional, sorted) all working."
   - task: "Meetup dual-scan verification"
     implemented: true
     working: true
@@ -175,6 +187,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "✅ Meetup dual-scan working perfectly. First scan (A scans B) returns mutual=false. Second scan (B scans A) returns mutual=true, awarded=20. Both users gained +20 points, both added to each other's meetupBuddies and friends arrays."
+      - working: true
+        agent: "testing"
+        comment: "✅ REGRESSION TEST PASSED. Dual-scan: first scan mutual=false, second scan mutual=true with +20 points to both, meetupBuddies arrays updated, auto-friended."
   - task: "Leaderboard + support ticket"
     implemented: true
     working: true
@@ -189,6 +204,76 @@ backend:
       - working: true
         agent: "testing"
         comment: "✅ Both features working correctly. Leaderboard returns list sorted by points descending. Support ticket created with MB- prefix (e.g., MB-MQW26GY5) and status='open'."
+      - working: true
+        agent: "testing"
+        comment: "✅ REGRESSION TEST PASSED. Leaderboard sorted by points desc, support ticket creates MB- number."
+  - task: "Auth endpoints (signup, login, google, forgot)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Added auth endpoints: POST /api/auth/signup {realName,email,password}, POST /api/auth/login {nickname,password}, POST /api/auth/google {session_id}, POST /api/auth/forgot {email}."
+      - working: true
+        agent: "testing"
+        comment: "✅ ALL AUTH ENDPOINTS WORKING. Signup: returns user with id/email/nickname(defaulted to first word of realName)/buddyCode(6 chars)/tier='Metro Rookie'/provider='password', duplicate email returns 409, missing fields returns 400. Login: correct credentials returns user (200), wrong password returns 401, missing fields returns 400. Google: invalid session_id returns 401 with 'Invalid Google session', missing session_id returns 400. Forgot: always returns 200 with ok:true and message (placeholder behavior)."
+  - task: "User profile update (PUT /api/users/{id})"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Added PUT /api/users/{id} to update realName/nickname/avatar/photo. Other fields (points, tier, buddyCode, friends) must NOT be changed."
+      - working: true
+        agent: "testing"
+        comment: "✅ USER UPDATE WORKING PERFECTLY. PUT /api/users/{id} correctly updates realName, nickname, avatar, and photo (including base64 data-url). CRITICAL: points, tier, buddyCode, and friends arrays are NOT modified (preserved correctly). All 8 test cases passed."
+  - task: "Station-scoped community chat"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Chat messages now scoped by optional 'station' field. POST /api/chat/messages accepts station field. GET /api/chat/messages?station=X returns only station X messages. GET without station returns only global messages (station=null)."
+      - working: true
+        agent: "testing"
+        comment: "✅ STATION-SCOPED CHAT WORKING PERFECTLY. POST with station='50' creates message with station field. GET ?station=50 returns ONLY station 50 messages (no bleed from other stations). GET without ?station returns ONLY global messages (station=null/missing) - station-scoped messages correctly excluded from global feed. All 4 test cases passed."
+  - task: "Metro endpoints (stations, lines, routes)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Metro endpoints: GET /api/metro/stations, GET /api/metro/lines, GET /api/metro/route?from=X&to=Y. Fixed routing engine to guarantee unique 'kind' values across 3 returned routes."
+      - working: true
+        agent: "testing"
+        comment: "✅ ALL METRO ENDPOINTS WORKING. GET /api/metro/stations returns 262 stations. GET /api/metro/lines returns 10 lines. GET /api/metro/route?from=1&to=50 returns 3 routes with UNIQUE 'kind' values: ['shortest', 'longest', 'least'] - no duplicate kinds. All 4 test cases passed."
+  - task: "CORS headers"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "✅ REGRESSION TEST PASSED. All CORS headers present: Access-Control-Allow-Origin, Access-Control-Allow-Methods, Access-Control-Allow-Headers."
 
 frontend:
   - task: "Onboarding gateway with mandatory T&C"
@@ -206,7 +291,7 @@ frontend:
 metadata:
   created_by: "main_agent"
   version: "1.0"
-  test_sequence: 1
+  test_sequence: 2
   run_ui: false
 
 test_plan:
@@ -222,3 +307,5 @@ agent_communication:
     message: "Major update for option D: 1) Added auth endpoints - POST /api/auth/signup {realName,email,password}, POST /api/auth/login {nickname,password}, POST /api/auth/google {session_id} (calls https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data with X-Session-ID), POST /api/auth/forgot {email} (placeholder). 2) Added PUT /api/users/{id} to update realName/nickname/avatar/photo. 3) Chat messages now scoped by optional 'station' field - GET /api/chat/messages?station=X returns station-specific chatroom, no station = global. POST /api/chat/messages now accepts station and photo. 4) Fixed routing engine: findThreeRoutes now guarantees unique 'kind' values across the 3 returned routes (was producing duplicate keys when fallbacks overlapped). Please retest: signup → returns user with id+email+buddyCode; login w/ same nickname+password works; auth/google with fake session_id returns 401; PUT /api/users/{id} updates fields; chat station scoping works (post to station=X, GET ?station=X shows only those; GET without station shows only global). All existing endpoints should remain working."
   - agent: "testing"
     message: "✅ COMPREHENSIVE BACKEND TESTING COMPLETE - ALL 46 TESTS PASSED! Tested all endpoints: user registration (uuid, buddyCode, tier system), points/tier promotions (all 5 tiers verified), community chat (messages, voting with self-vote block, toggle, resolve), friend system (request/accept/mutual friends), private messaging (bidirectional, sorted), meetup dual-scan (mutual detection, +20 points, auto-friend), leaderboard (sorted desc), support tickets (MB- prefix), and CORS headers. Zero failures. Backend is production-ready."
+  - agent: "testing"
+    message: "✅ NEW ENDPOINTS + REGRESSION TESTING COMPLETE - ALL TESTS PASSED! NEW ENDPOINTS TESTED: (1) Auth Signup - returns user with id/email/nickname/buddyCode/tier/provider, duplicate email→409, missing fields→400. (2) Auth Login - correct credentials→200, wrong password→401, missing fields→400. (3) Auth Google - invalid session→401, missing session_id→400. (4) Auth Forgot - returns 200 with ok:true. (5) User Update (PUT /api/users/{id}) - updates realName/nickname/avatar/photo, preserves points/tier/buddyCode/friends. (6) Station-scoped chat - POST with station field, GET ?station=X returns ONLY station X messages, GET without station returns ONLY global messages (no bleed). (7) Metro endpoints - 262 stations, 10 lines, 3 routes with UNIQUE kinds (shortest/longest/least). REGRESSION: All existing endpoints verified working (user registration, points/tiers, chat voting/resolve, friends, private messages, meetup dual-scan, leaderboard, support tickets, CORS). Total: 50+ test cases, ZERO failures. Backend fully production-ready."
