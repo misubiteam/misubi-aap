@@ -49,11 +49,20 @@ async function handle(req, ctx) {
   try {
     if (path === '/users' && method === 'POST') {
       const body = await readJson(req)
+      // If a real account already exists for this email/nickname, do not duplicate
+      let existing = null
+      if (body.email) existing = await db.collection('users').findOne({ email: body.email })
+      if (!existing && body.nickname) existing = await db.collection('users').findOne({ nickname: body.nickname, password: body.password || null })
+      if (existing) return cors(NextResponse.json(existing))
       const user = {
         id: uuidv4(),
         realName: body.realName || '',
         nickname: body.nickname || '',
+        email: body.email || null,
+        password: body.password || null,
         avatar: body.avatar || '🧑',
+        photo: body.photo || null,
+        provider: body.provider || 'password',
         points: 0,
         tier: 'Metro Rookie',
         agreedTerms: !!body.agreedTerms,
@@ -64,6 +73,104 @@ async function handle(req, ctx) {
       }
       await db.collection('users').insertOne(user)
       return cors(NextResponse.json(user))
+    }
+
+    if (path.startsWith('/users/') && method === 'PUT' && segments.length === 2) {
+      const id = segments[1]
+      const body = await readJson(req)
+      const allowed = {}
+      for (const k of ['realName', 'nickname', 'avatar', 'photo']) {
+        if (body[k] !== undefined) allowed[k] = body[k]
+      }
+      await db.collection('users').updateOne({ id }, { $set: allowed })
+      const u = await db.collection('users').findOne({ id }, { projection: { _id: 0 } })
+      return cors(NextResponse.json(u))
+    }
+
+    // ===== AUTH =====
+    if (path === '/auth/login' && method === 'POST') {
+      const { nickname, password, realName } = await readJson(req)
+      if (!nickname || !password) return cors(NextResponse.json({ error: 'Missing fields' }, { status: 400 }))
+      const u = await db.collection('users').findOne({ nickname, password }, { projection: { _id: 0 } })
+      if (!u) return cors(NextResponse.json({ error: 'Invalid credentials' }, { status: 401 }))
+      return cors(NextResponse.json(u))
+    }
+
+    if (path === '/auth/signup' && method === 'POST') {
+      const { realName, email, password, nickname, avatar } = await readJson(req)
+      if (!realName || !email || !password) return cors(NextResponse.json({ error: 'Missing fields' }, { status: 400 }))
+      const existing = await db.collection('users').findOne({ email })
+      if (existing) return cors(NextResponse.json({ error: 'Email already registered' }, { status: 409 }))
+      const user = {
+        id: uuidv4(),
+        realName,
+        nickname: nickname || realName.split(' ')[0],
+        email,
+        password,
+        avatar: avatar || '🧑',
+        photo: null,
+        provider: 'password',
+        points: 0,
+        tier: 'Metro Rookie',
+        agreedTerms: true,
+        createdAt: new Date().toISOString(),
+        buddyCode: Math.random().toString(36).slice(2, 8).toUpperCase(),
+        meetupBuddies: [],
+        friends: [],
+      }
+      await db.collection('users').insertOne(user)
+      return cors(NextResponse.json(user))
+    }
+
+    if (path === '/auth/google' && method === 'POST') {
+      const { session_id } = await readJson(req)
+      if (!session_id) return cors(NextResponse.json({ error: 'session_id required' }, { status: 400 }))
+      // Validate via Emergent auth endpoint
+      let profile = null
+      try {
+        const resp = await fetch('https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data', {
+          method: 'GET',
+          headers: { 'X-Session-ID': session_id },
+        })
+        if (!resp.ok) throw new Error('emergent ' + resp.status)
+        profile = await resp.json()
+      } catch (e) {
+        return cors(NextResponse.json({ error: 'Invalid Google session', detail: e.message }, { status: 401 }))
+      }
+      const email = profile.email
+      if (!email) return cors(NextResponse.json({ error: 'No email returned' }, { status: 401 }))
+      let user = await db.collection('users').findOne({ email })
+      if (!user) {
+        user = {
+          id: uuidv4(),
+          realName: profile.name || '',
+          nickname: (profile.name || email).split(' ')[0],
+          email,
+          password: null,
+          avatar: '🧑',
+          photo: profile.picture || null,
+          provider: 'google',
+          points: 0,
+          tier: 'Metro Rookie',
+          agreedTerms: true,
+          createdAt: new Date().toISOString(),
+          buddyCode: Math.random().toString(36).slice(2, 8).toUpperCase(),
+          meetupBuddies: [],
+          friends: [],
+          sessionToken: profile.session_token || null,
+        }
+        await db.collection('users').insertOne(user)
+      } else {
+        await db.collection('users').updateOne({ id: user.id }, { $set: { sessionToken: profile.session_token || null, photo: user.photo || profile.picture || null } })
+      }
+      const clean = await db.collection('users').findOne({ id: user.id }, { projection: { _id: 0 } })
+      return cors(NextResponse.json(clean))
+    }
+
+    if (path === '/auth/forgot' && method === 'POST') {
+      const { email } = await readJson(req)
+      // Placeholder - in production send reset email
+      return cors(NextResponse.json({ ok: true, message: `If ${email} is registered, a reset link has been sent.` }))
     }
 
     if (path.startsWith('/users/') && method === 'GET' && segments.length === 2) {
@@ -88,7 +195,10 @@ async function handle(req, ctx) {
     }
 
     if (path === '/chat/messages' && method === 'GET') {
-      const list = await db.collection('messages').find({}, { projection: { _id: 0 } }).sort({ createdAt: 1 }).limit(200).toArray()
+      const url = new URL(req.url)
+      const station = url.searchParams.get('station')
+      const filter = station ? { station } : { $or: [{ station: null }, { station: { $exists: false } }] }
+      const list = await db.collection('messages').find(filter, { projection: { _id: 0 } }).sort({ createdAt: 1 }).limit(200).toArray()
       return cors(NextResponse.json(list))
     }
 
@@ -99,6 +209,8 @@ async function handle(req, ctx) {
         userId: body.userId,
         nickname: body.nickname,
         avatar: body.avatar,
+        photo: body.photo || null,
+        station: body.station || null,
         text: body.text,
         upvotes: [],
         downvotes: [],

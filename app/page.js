@@ -67,6 +67,42 @@ export default function App() {
   const [legalOpen, setLegalOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [meetupOpen, setMeetupOpen] = useState(false)
+  const [splashDone, setSplashDone] = useState(false)
+  const [googleLoading, setGoogleLoading] = useState(false)
+
+  // Splash duration
+  useEffect(() => {
+    const t = setTimeout(() => setSplashDone(true), 1800)
+    return () => clearTimeout(t)
+  }, [])
+
+  // Handle Google auth callback from URL fragment
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const hash = window.location.hash
+    const match = hash.match(/session_id=([^&]+)/)
+    if (match) {
+      setGoogleLoading(true)
+      const sessionId = decodeURIComponent(match[1])
+      fetch(`${API}/auth/google`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: sessionId }) })
+        .then(r => r.json())
+        .then(u => {
+          if (u && u.id) {
+            localStorage.setItem('mb_user_id', u.id)
+            setUser(u)
+            toast.success(`Welcome ${u.nickname}! Signed in with Google ✓`)
+          } else {
+            toast.error(u.error || 'Google sign-in failed')
+          }
+        })
+        .catch(e => toast.error('Google sign-in error: ' + e.message))
+        .finally(() => {
+          setGoogleLoading(false)
+          // Clear the hash to avoid retry
+          window.history.replaceState(null, '', window.location.pathname + window.location.search)
+        })
+    }
+  }, [])
 
   // load user from localStorage
   useEffect(() => {
@@ -89,7 +125,9 @@ export default function App() {
     setTimeout(() => setPointEvents(p => p.filter(e => e.id !== id)), 1700)
   }
 
-  if (!user) return <Onboarding onDone={(u) => { localStorage.setItem('mb_user_id', u.id); setUser(u) }} onLegal={() => setLegalOpen(true)} legalOpen={legalOpen} setLegalOpen={setLegalOpen} />
+  if (!splashDone) return <Splash />
+  if (googleLoading) return <Splash subtitle="Signing you in with Google..." />
+  if (!user) return <AuthFlow onDone={(u) => { localStorage.setItem('mb_user_id', u.id); setUser(u) }} onLegal={() => setLegalOpen(true)} legalOpen={legalOpen} setLegalOpen={setLegalOpen} />
 
   return (
     <div className="min-h-screen pb-24 max-w-md mx-auto relative bg-gradient-to-b from-[#06060b] via-[#0a0a18] to-[#06060b]">
@@ -101,7 +139,7 @@ export default function App() {
         {tab === 'chat' && <ChatTab user={user} flashPoints={flashPoints} refreshUser={refreshUser} />}
         {tab === 'friends' && <FriendsTab user={user} flashPoints={flashPoints} refreshUser={refreshUser} openMeetup={() => setMeetupOpen(true)} />}
         {tab === 'leaderboard' && <LeaderboardTab user={user} />}
-        {tab === 'profile' && <ProfileTab user={user} onLogout={() => { localStorage.removeItem('mb_user_id'); setUser(null) }} openLegal={() => setLegalOpen(true)} openHelp={() => setHelpOpen(true)} openMeetup={() => setMeetupOpen(true)} />}
+        {tab === 'profile' && <ProfileTab user={user} setUser={setUser} onLogout={() => { localStorage.removeItem('mb_user_id'); setUser(null) }} openLegal={() => setLegalOpen(true)} openHelp={() => setHelpOpen(true)} openMeetup={() => setMeetupOpen(true)} />}
       </main>
 
       <BottomNav tab={tab} setTab={setTab} />
@@ -112,71 +150,279 @@ export default function App() {
   )
 }
 
-// ============== ONBOARDING ==============
-function Onboarding({ onDone, onLegal, legalOpen, setLegalOpen }) {
-  const [realName, setRealName] = useState('')
-  const [nickname, setNickname] = useState('')
-  const [avatar, setAvatar] = useState('🧑')
+// ============== SPLASH ==============
+function Splash({ subtitle }) {
+  return (
+    <div className="fixed inset-0 flex flex-col items-center justify-center bg-gradient-to-br from-[#06060b] via-[#0a0918] to-[#06060b] z-50">
+      <motion.div
+        initial={{ scale: 0, opacity: 0, rotate: -180 }}
+        animate={{ scale: 1, opacity: 1, rotate: 0 }}
+        transition={{ duration: 0.9, type: 'spring', stiffness: 100 }}
+        className="relative"
+      >
+        <motion.div
+          animate={{ scale: [1, 1.08, 1] }}
+          transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
+          className="w-44 h-44 rounded-full overflow-hidden ring-4 ring-cyan-400/30 shadow-[0_0_120px_rgba(0,229,255,0.35)]"
+          style={{ backgroundImage: 'url(/misubi-logo.png)', backgroundSize: 'cover', backgroundPosition: 'center' }}
+        />
+        <motion.div
+          animate={{ rotate: 360 }}
+          transition={{ duration: 6, repeat: Infinity, ease: 'linear' }}
+          className="absolute inset-[-12px] rounded-full border-2 border-dashed border-pink-400/40"
+        />
+      </motion.div>
+      <motion.h1 initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.4 }} className="mt-8 text-4xl font-black bg-gradient-to-r from-blue-400 via-pink-400 to-orange-400 bg-clip-text text-transparent">Misubi</motion.h1>
+      <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.7 }} className="mt-2 text-xs text-slate-400">{subtitle || 'Smart metro · Real community'}</motion.p>
+    </div>
+  )
+}
+
+// ============== AUTH FLOW ==============
+function AuthFlow({ onDone, onLegal, legalOpen, setLegalOpen }) {
+  const [mode, setMode] = useState('login') // 'login' or 'signup'
+  const [profileStep, setProfileStep] = useState(null) // user object pending avatar selection
+  const [forgotOpen, setForgotOpen] = useState(false)
+  // login
+  const [loginNick, setLoginNick] = useState('')
+  const [loginName, setLoginName] = useState('')
+  const [loginPwd, setLoginPwd] = useState('')
+  // signup
+  const [suName, setSuName] = useState('')
+  const [suEmail, setSuEmail] = useState('')
+  const [suPwd, setSuPwd] = useState('')
+  const [suPwd2, setSuPwd2] = useState('')
   const [agreed, setAgreed] = useState(false)
   const [loading, setLoading] = useState(false)
-  const avatars = ['🧑', '👩', '🧔', '👨‍🦱', '👩‍🦰', '🧑‍🚀', '🦸', '🧝', '🧞', '🐱', '🐯', '🦊', '🐼', '🐸', '🦉', '🚇']
 
-  const submit = async () => {
-    if (!realName.trim() || !nickname.trim()) return toast.error('Please enter your name and nickname')
-    if (!agreed) return toast.error('You must agree to the Terms & Conditions and Privacy Policy to continue')
+  const login = async () => {
+    if (!loginNick.trim() || !loginPwd.trim()) return toast.error('Enter nickname and password')
     setLoading(true)
-    const r = await fetch(`${API}/users`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ realName, nickname, avatar, agreedTerms: true }) })
-    const u = await r.json()
+    const r = await fetch(`${API}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nickname: loginNick.trim(), password: loginPwd, realName: loginName.trim() }) })
     setLoading(false)
-    onDone(u)
-    toast.success(`Welcome aboard, ${u.nickname}! 🚇`)
+    if (!r.ok) { const e = await r.json(); return toast.error(e.error || 'Login failed') }
+    const u = await r.json()
+    onDone(u); toast.success(`Welcome back, ${u.nickname}!`)
+  }
+
+  const signup = async () => {
+    if (!suName.trim() || !suEmail.trim() || !suPwd) return toast.error('Fill all fields')
+    if (suPwd !== suPwd2) return toast.error('Passwords do not match')
+    if (!agreed) return toast.error('Please agree to Terms & Conditions')
+    setLoading(true)
+    const r = await fetch(`${API}/auth/signup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ realName: suName.trim(), email: suEmail.trim().toLowerCase(), password: suPwd, agreedTerms: true }) })
+    setLoading(false)
+    if (!r.ok) { const e = await r.json(); return toast.error(e.error || 'Signup failed') }
+    const u = await r.json()
+    setProfileStep(u)
+  }
+
+  const googleSignIn = () => {
+    const redirect = encodeURIComponent(window.location.origin + '/')
+    window.location.href = `https://auth.emergentagent.com/?redirect=${redirect}`
+  }
+
+  // Profile setup step (after signup)
+  if (profileStep) {
+    return <ProfileSetupStep user={profileStep} onDone={onDone} />
   }
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-gradient-to-br from-[#06060b] via-[#0b0a25] to-[#06060b]">
       <LegalModal open={legalOpen} onClose={() => setLegalOpen(false)} />
+      <ForgotModal open={forgotOpen} onClose={() => setForgotOpen(false)} />
       <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} className="inline-flex items-center justify-center mb-3 drop-shadow-[0_0_60px_rgba(255,255,255,0.25)]">
-            <MisubiLogo size={120} className="rounded-3xl" />
+        <div className="text-center mb-6">
+          <motion.div initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="inline-block mb-3">
+            <div className="w-24 h-24 rounded-full overflow-hidden ring-2 ring-cyan-400/30 shadow-[0_0_60px_rgba(0,229,255,0.4)]" style={{ backgroundImage: 'url(/misubi-logo.png)', backgroundSize: 'cover', backgroundPosition: 'center' }} />
           </motion.div>
-          <h1 className="text-4xl font-black bg-gradient-to-r from-blue-400 via-pink-400 to-orange-400 bg-clip-text text-transparent">Misubi</h1>
-          <p className="text-slate-400 text-sm mt-2">Smart metro · Real community · Real rewards</p>
+          <h1 className="text-3xl font-black bg-gradient-to-r from-blue-400 via-pink-400 to-orange-400 bg-clip-text text-transparent">Misubi</h1>
+          <p className="text-slate-400 text-xs mt-1">Smart metro · Real community</p>
         </div>
 
         <Card className="bg-white/5 border-white/10 backdrop-blur-xl p-6 space-y-4">
-          <div>
-            <label className="text-xs uppercase tracking-wider text-slate-400">Real Name</label>
-            <Input value={realName} onChange={e => setRealName(e.target.value)} placeholder="e.g. Aarav Sharma" className="bg-black/40 border-white/10 mt-1" />
+          {/* Tab toggle */}
+          <div className="grid grid-cols-2 bg-black/40 rounded-xl p-1 gap-1">
+            <button onClick={() => setMode('login')} className={`py-2 rounded-lg text-sm font-bold transition ${mode === 'login' ? 'bg-gradient-to-r from-blue-500 to-pink-500 text-white' : 'text-slate-400'}`}>Log In</button>
+            <button onClick={() => setMode('signup')} className={`py-2 rounded-lg text-sm font-bold transition ${mode === 'signup' ? 'bg-gradient-to-r from-blue-500 to-pink-500 text-white' : 'text-slate-400'}`}>Sign Up</button>
           </div>
-          <div>
-            <label className="text-xs uppercase tracking-wider text-slate-400">Nickname (shown in chats)</label>
-            <Input value={nickname} onChange={e => setNickname(e.target.value)} placeholder="e.g. MetroNinja" className="bg-black/40 border-white/10 mt-1" />
-          </div>
-          <div>
-            <label className="text-xs uppercase tracking-wider text-slate-400">Pick your Avatar</label>
-            <div className="grid grid-cols-8 gap-2 mt-2">
-              {avatars.map(a => (
-                <button key={a} type="button" onClick={() => setAvatar(a)} className={`text-2xl rounded-xl aspect-square flex items-center justify-center transition-all ${avatar === a ? 'bg-cyan-400/30 ring-2 ring-cyan-400 scale-110' : 'bg-black/40 hover:bg-white/10'}`}>{a}</button>
-              ))}
+
+          {mode === 'login' ? (
+            <div className="space-y-3">
+              <Field label="Your Name" value={loginName} onChange={setLoginName} placeholder="Aarav Sharma" />
+              <Field label="Your Nickname" value={loginNick} onChange={setLoginNick} placeholder="MetroNinja" />
+              <Field label="Password" value={loginPwd} onChange={setLoginPwd} placeholder="••••••••" type="password" />
+              <button onClick={() => setForgotOpen(true)} className="text-[11px] text-cyan-300 underline self-end">Forgot password?</button>
+              <Button onClick={login} disabled={loading} className="w-full bg-gradient-to-r from-blue-500 via-pink-500 to-orange-500 text-white font-bold h-11">
+                {loading ? 'Signing in...' : 'Log In'}
+              </Button>
             </div>
+          ) : (
+            <div className="space-y-3">
+              <Field label="Full Name" value={suName} onChange={setSuName} placeholder="Aarav Sharma" />
+              <Field label="Email" value={suEmail} onChange={setSuEmail} placeholder="you@email.com" type="email" />
+              <Field label="Password" value={suPwd} onChange={setSuPwd} placeholder="At least 6 characters" type="password" />
+              <Field label="Confirm Password" value={suPwd2} onChange={setSuPwd2} placeholder="Re-enter password" type="password" />
+              <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30">
+                <Checkbox id="agree" checked={agreed} onCheckedChange={setAgreed} className="mt-0.5 border-amber-400" />
+                <label htmlFor="agree" className="text-[11px] leading-snug text-slate-200 cursor-pointer">
+                  I agree to the <button type="button" onClick={() => setLegalOpen(true)} className="text-cyan-300 underline">Terms &amp; Privacy</button>
+                </label>
+              </div>
+              <Button onClick={signup} disabled={loading || !agreed} className="w-full bg-gradient-to-r from-blue-500 via-pink-500 to-orange-500 text-white font-bold h-11 disabled:opacity-40">
+                {loading ? 'Creating account...' : 'Sign Up'}
+              </Button>
+            </div>
+          )}
+
+          <div className="relative flex items-center gap-3 my-2">
+            <div className="flex-1 h-px bg-white/10" />
+            <div className="text-[10px] text-slate-500 uppercase tracking-wider">or</div>
+            <div className="flex-1 h-px bg-white/10" />
           </div>
 
-          <div className="flex items-start gap-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30">
-            <Checkbox id="agree" checked={agreed} onCheckedChange={setAgreed} className="mt-0.5 border-amber-400" />
-            <label htmlFor="agree" className="text-xs leading-relaxed text-slate-200 cursor-pointer">
-              I agree to the <button type="button" onClick={() => setLegalOpen(true)} className="text-cyan-300 underline">Terms & Conditions and Privacy Policy</button>. <span className="text-amber-300 font-semibold">(Required to continue)</span>
-            </label>
-          </div>
-
-          <Button onClick={submit} disabled={loading || !agreed} className="w-full bg-gradient-to-r from-blue-500 via-pink-500 to-orange-500 text-white font-bold h-12 text-base hover:opacity-90 disabled:opacity-40">
-            {loading ? 'Boarding...' : 'Board the Metro →'}
-          </Button>
+          <button onClick={googleSignIn} className="w-full h-12 bg-white text-slate-900 font-bold rounded-md flex items-center justify-center gap-3 hover:bg-slate-100 transition shadow-lg">
+            <GoogleIcon /> Log in with Google
+          </button>
         </Card>
-        <p className="text-center text-xs text-slate-500 mt-4">All your data is end-to-end private. Points have no monetary value.</p>
+        <p className="text-center text-xs text-slate-500 mt-4">All data is end-to-end private. Points have no monetary value.</p>
       </div>
     </div>
   )
+}
+
+function Field({ label, value, onChange, placeholder, type = 'text' }) {
+  return (
+    <div>
+      <label className="text-[10px] uppercase tracking-wider text-slate-400">{label}</label>
+      <Input type={type} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} className="bg-black/40 border-white/10 mt-1" />
+    </div>
+  )
+}
+
+function GoogleIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg">
+      <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3c-1.6 4.7-6.1 8-11.3 8c-6.6 0-12-5.4-12-12s5.4-12 12-12c3 0 5.8 1.1 7.9 3l5.7-5.7C34.4 6.1 29.5 4 24 4C12.9 4 4 12.9 4 24s8.9 20 20 20s20-8.9 20-20c0-1.2-.1-2.3-.4-3.5z"/>
+      <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 16 18.9 13 24 13c3 0 5.8 1.1 7.9 3l5.7-5.7C34.4 6.1 29.5 4 24 4C16.3 4 9.7 8.3 6.3 14.7z"/>
+      <path fill="#4CAF50" d="M24 44c5.4 0 10.3-2.1 13.9-5.4l-6.4-5.3c-2 1.5-4.7 2.7-7.5 2.7c-5.2 0-9.6-3.3-11.3-8L6.1 32.7C9.4 39.6 16.1 44 24 44z"/>
+      <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.3-2.2 4.3-4.1 5.8l6.4 5.3C41.7 36 44 30.5 44 24c0-1.2-.1-2.3-.4-3.5z"/>
+    </svg>
+  )
+}
+
+function ForgotModal({ open, onClose }) {
+  const [email, setEmail] = useState('')
+  const [sent, setSent] = useState(false)
+  const submit = async () => {
+    await fetch(`${API}/auth/forgot`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) })
+    setSent(true)
+    setTimeout(() => { setSent(false); setEmail(''); onClose() }, 1800)
+  }
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="bg-[#0a0a18] border-white/10 text-white max-w-md">
+        <DialogHeader><DialogTitle>Forgot Password</DialogTitle></DialogHeader>
+        {sent ? (
+          <div className="text-center py-6"><CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto mb-2" /><div className="text-sm">Reset link sent (if account exists).</div></div>
+        ) : (
+          <div className="space-y-3">
+            <Field label="Registered Email" value={email} onChange={setEmail} placeholder="you@email.com" type="email" />
+            <Button onClick={submit} disabled={!email} className="w-full bg-cyan-400 text-black font-bold">Send Reset Link</Button>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// ============== PROFILE SETUP (after signup) ==============
+function ProfileSetupStep({ user, onDone }) {
+  const [avatar, setAvatar] = useState(user.avatar || '🧑')
+  const [photo, setPhoto] = useState(user.photo || null)
+  const [nickname, setNickname] = useState(user.nickname || '')
+  const [saving, setSaving] = useState(false)
+  const fileRef = useRef(null)
+  const avatars = ['🧑', '👩', '🧔', '👨‍🦱', '👩‍🦰', '🧑‍🚀', '🦸', '🧝', '🧞', '🐱', '🐯', '🦊', '🐼', '🐸', '🦉', '🚇']
+
+  const onFile = async (e) => {
+    const f = e.target.files?.[0]
+    if (!f) return
+    const dataUrl = await compressImageToDataUrl(f, 400, 100)
+    setPhoto(dataUrl); setAvatar('🖼️')
+    toast.success('Custom photo set')
+  }
+
+  const save = async () => {
+    setSaving(true)
+    const r = await fetch(`${API}/users/${user.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ avatar, photo, nickname }) })
+    const u = await r.json()
+    setSaving(false)
+    onDone(u); toast.success(`Welcome, ${u.nickname}! 🚇`)
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-gradient-to-br from-[#06060b] via-[#0b0a25] to-[#06060b]">
+      <div className="w-full max-w-md">
+        <div className="text-center mb-6">
+          <h1 className="text-2xl font-black">Set up your profile</h1>
+          <p className="text-slate-400 text-xs mt-1">Choose how you appear in community chats</p>
+        </div>
+        <Card className="bg-white/5 border-white/10 backdrop-blur-xl p-6 space-y-4">
+          <div className="flex justify-center">
+            <div className="relative">
+              <AvatarDisplay avatar={avatar} photo={photo} size={96} />
+              <button onClick={() => fileRef.current?.click()} className="absolute -bottom-2 -right-2 w-9 h-9 rounded-full bg-cyan-400 text-black flex items-center justify-center shadow-lg hover:bg-cyan-500">
+                <Camera className="w-4 h-4" />
+              </button>
+              <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFile} />
+            </div>
+          </div>
+          <div>
+            <label className="text-[10px] uppercase tracking-wider text-slate-400">Nickname</label>
+            <Input value={nickname} onChange={e => setNickname(e.target.value)} className="bg-black/40 border-white/10 mt-1" />
+          </div>
+          <div>
+            <label className="text-[10px] uppercase tracking-wider text-slate-400">Or pick an emoji avatar</label>
+            <div className="grid grid-cols-8 gap-2 mt-2">
+              {avatars.map(a => (
+                <button key={a} type="button" onClick={() => { setAvatar(a); setPhoto(null) }} className={`text-2xl rounded-xl aspect-square flex items-center justify-center transition-all ${avatar === a && !photo ? 'bg-cyan-400/30 ring-2 ring-cyan-400 scale-110' : 'bg-black/40 hover:bg-white/10'}`}>{a}</button>
+              ))}
+            </div>
+          </div>
+          <Button onClick={save} disabled={saving} className="w-full bg-gradient-to-r from-blue-500 via-pink-500 to-orange-500 text-white font-bold h-12">{saving ? 'Saving...' : 'Continue →'}</Button>
+        </Card>
+      </div>
+    </div>
+  )
+}
+
+function AvatarDisplay({ avatar, photo, size = 32, className = '' }) {
+  if (photo) {
+    return <img src={photo} alt="avatar" style={{ width: size, height: size }} className={`rounded-full object-cover ring-2 ring-white/20 ${className}`} />
+  }
+  return <span style={{ fontSize: size * 0.7 }} className={`inline-flex items-center justify-center rounded-full bg-white/10 ${className}`}>{avatar}</span>
+}
+
+async function compressImageToDataUrl(file, maxDim = 800, targetKB = 100) {
+  return new Promise((resolve) => {
+    const img = new Image()
+    const reader = new FileReader()
+    reader.onload = e => { img.src = e.target.result }
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      let { width, height } = img
+      if (width > height && width > maxDim) { height *= maxDim / width; width = maxDim }
+      else if (height > maxDim) { width *= maxDim / height; height = maxDim }
+      canvas.width = width; canvas.height = height
+      canvas.getContext('2d').drawImage(img, 0, 0, width, height)
+      let q = 0.8
+      let d = canvas.toDataURL('image/jpeg', q)
+      while (d.length > targetKB * 1024 && q > 0.1) { q -= 0.1; d = canvas.toDataURL('image/jpeg', q) }
+      resolve(d)
+    }
+    reader.readAsDataURL(file)
+  })
 }
 
 // ============== TOP BAR ==============
@@ -193,7 +439,7 @@ function TopBar({ user, onProfile }) {
       </div>
       <button onClick={onProfile} className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10">
         <div className={`text-xs font-bold bg-gradient-to-r ${tier.color} bg-clip-text text-transparent`}>{user.points || 0} pts</div>
-        <div className="text-xl leading-none">{user.avatar}</div>
+        <AvatarDisplay avatar={user.avatar} photo={user.photo} size={28} />
       </button>
     </header>
   )
@@ -518,26 +764,27 @@ function RouteVertical({ route }) {
   )
 }
 
-// ============== ACTIVE JOURNEY ==============
+// ============== ACTIVE JOURNEY (Google Maps style) ==============
 function ActiveJourney({ route, onExit, flashPoints, user, refreshUser, stations }) {
-  // Flatten all stops in order (skip duplicate interchange)
+  // Flatten all stops in order; mark interchanges
   const allStops = []
   route.segments.forEach((seg, sIdx) => {
     seg.stops.forEach((stop, i) => {
       if (sIdx > 0 && i === 0 && allStops[allStops.length - 1]?.id === stop.id) {
-        // Mark previous as interchange
-        allStops[allStops.length - 1] = { ...allStops[allStops.length - 1], interchange: true, nextLine: seg.line, nextHex: seg.hex }
+        allStops[allStops.length - 1] = { ...allStops[allStops.length - 1], interchange: true, nextLine: seg.line, nextHex: seg.hex, nextName: seg.name }
         return
       }
-      allStops.push({ id: stop.id, name: stop.name, line: seg.line, hex: seg.hex })
+      allStops.push({ id: stop.id, name: stop.name, line: seg.line, hex: seg.hex, lineName: seg.name })
     })
   })
   const destName = allStops[allStops.length - 1]?.name
+  const totalStops = allStops.length
 
   const [idx, setIdx] = useState(0)
   const [alerted, setAlerted] = useState(false)
   const [completed, setCompleted] = useState(false)
   const [showAlert, setShowAlert] = useState(false)
+  const [paused, setPaused] = useState(false)
   const intervalRef = useRef(null)
 
   const speak = (text, loud = false) => {
@@ -553,6 +800,7 @@ function ActiveJourney({ route, onExit, flashPoints, user, refreshUser, stations
   useEffect(() => {
     speak(`Starting your journey to ${destName}. Have a safe ride.`)
     intervalRef.current = setInterval(() => {
+      if (paused) return
       setIdx(i => {
         const next = i + 1
         if (next === allStops.length - 1 && !alerted) {
@@ -566,13 +814,18 @@ function ActiveJourney({ route, onExit, flashPoints, user, refreshUser, stations
           handleComplete()
           return allStops.length - 1
         }
-        speak(`Approaching ${allStops[next].name}`)
+        const cur = allStops[next]
+        if (allStops[next - 1]?.interchange) {
+          speak(`Now changing to ${cur.lineName}. Boarding train toward ${destName}.`)
+        } else {
+          speak(`Approaching ${cur.name}`)
+        }
         return next
       })
     }, 3500)
     return () => clearInterval(intervalRef.current)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [paused])
 
   const handleComplete = async () => {
     setCompleted(true)
@@ -582,35 +835,89 @@ function ActiveJourney({ route, onExit, flashPoints, user, refreshUser, stations
     refreshUser()
   }
 
+  const current = allStops[idx]
+  const next = allStops[idx + 1]
+  const remaining = totalStops - idx - 1
+  const progress = ((idx + 1) / totalStops) * 100
+  const etaMin = Math.max(1, Math.round(remaining * 2.5))
+  const isInterchange = current?.interchange
+
+  // Build turn-by-turn instruction
+  let instructionText = ''
+  let instructionSub = ''
+  if (completed) {
+    instructionText = 'You have arrived!'; instructionSub = `Destination: ${destName}`
+  } else if (isInterchange && current.nextName) {
+    instructionText = `Change train: ${current.nextName}`
+    instructionSub = `Board the ${current.nextName} toward ${destName}`
+  } else if (idx === allStops.length - 2) {
+    instructionText = `Prepare to alight`
+    instructionSub = `Next station: ${destName}`
+  } else if (next) {
+    instructionText = `Continue on ${current.lineName}`
+    instructionSub = `Next: ${next.name}`
+  } else {
+    instructionText = `Departing ${current?.name}`
+    instructionSub = `Heading to ${destName}`
+  }
+
   return (
-    <div className="space-y-4 pt-2">
-      <Card className="p-4 bg-gradient-to-br from-blue-500/20 to-pink-500/10 border-pink-400/30">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <div className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-            <span className="text-xs font-bold uppercase text-emerald-400">Live · Active Route</span>
+    <div className="space-y-3 pt-2">
+      {/* Top Google Maps style instruction card */}
+      <motion.div initial={{ y: -40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="rounded-2xl overflow-hidden shadow-2xl">
+        <div className="px-4 py-4" style={{ background: `linear-gradient(135deg, ${current?.hex || '#3b82f6'} 0%, ${(next?.hex || current?.hex || '#8b5cf6')} 100%)` }}>
+          <div className="flex items-start gap-3">
+            <div className="w-12 h-12 rounded-full bg-white/25 flex items-center justify-center flex-shrink-0 backdrop-blur">
+              {isInterchange ? <Repeat className="w-6 h-6 text-white" /> : completed ? <CheckCircle2 className="w-6 h-6 text-white" /> : <ArrowRight className="w-6 h-6 text-white" />}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-[10px] uppercase font-bold text-white/80 tracking-wider">{completed ? 'Arrived' : isInterchange ? 'Change train' : 'In transit'}</div>
+              <div className="text-lg font-black text-white leading-tight">{instructionText}</div>
+              <div className="text-xs text-white/90 mt-0.5">{instructionSub}</div>
+            </div>
+            <button onClick={onExit} className="text-white/70 hover:text-white p-1"><X className="w-4 h-4" /></button>
           </div>
-          <button onClick={onExit} className="text-xs text-slate-400">Exit</button>
         </div>
-        <div className="text-xs text-slate-400 mb-1">Currently at</div>
-        <div className="text-2xl font-black mb-2">{allStops[idx]?.name}</div>
-        <div className="text-xs text-slate-400 mb-1">Destination</div>
-        <div className="text-lg font-bold text-pink-300">{destName}</div>
+        <div className="bg-black/60 backdrop-blur px-4 py-3 flex items-center justify-between text-xs">
+          <div className="flex items-center gap-1.5"><Clock className="w-3 h-3 text-cyan-300" /><span className="font-bold text-white">{etaMin} min</span><span className="text-slate-400">ETA</span></div>
+          <div className="flex items-center gap-1.5"><MapPinned className="w-3 h-3 text-rose-300" /><span className="font-bold text-white">{remaining}</span><span className="text-slate-400">stops left</span></div>
+          <div className="flex items-center gap-1.5"><Volume2 className={`w-3 h-3 ${paused ? 'text-slate-500' : 'text-emerald-400 animate-pulse'}`} /><button onClick={() => setPaused(p => !p)} className="font-bold text-white underline">{paused ? 'Resume' : 'Pause'}</button></div>
+        </div>
+        {/* Progress bar */}
+        <div className="h-1.5 bg-white/10">
+          <motion.div className="h-full bg-gradient-to-r from-emerald-400 via-cyan-400 to-blue-500" animate={{ width: `${progress}%` }} transition={{ duration: 0.5 }} />
+        </div>
+      </motion.div>
+
+      {/* "Now at" big card */}
+      <Card className="p-4 bg-gradient-to-br from-white/10 to-white/[0.02] border-white/10">
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-[10px] uppercase text-slate-400">You are at</div>
+            <div className="text-2xl font-black mt-0.5">{current?.name}</div>
+            <div className="text-[10px] mt-1 font-bold" style={{ color: current?.hex }}>● {current?.lineName}</div>
+          </div>
+          <motion.div animate={{ scale: [1, 1.2, 1] }} transition={{ duration: 1.4, repeat: Infinity }} className="w-16 h-16 rounded-full flex items-center justify-center" style={{ backgroundColor: (current?.hex || '#3b82f6') + '33', border: `3px solid ${current?.hex || '#3b82f6'}` }}>
+            <Train className="w-8 h-8" style={{ color: current?.hex || '#3b82f6' }} />
+          </motion.div>
+        </div>
       </Card>
 
+      {/* Upcoming stations list */}
       <div className="space-y-1">
+        <div className="text-[10px] uppercase text-slate-400 font-bold mt-2">Journey timeline</div>
         {allStops.map((s, i) => {
           const passed = i < idx
-          const current = i === idx
+          const cur = i === idx
           const isDest = i === allStops.length - 1
           return (
-            <div key={i} className={`flex items-center gap-3 p-3 rounded-xl transition-all ${current ? 'bg-cyan-400/20 ring-1 ring-cyan-400' : passed ? 'opacity-40' : 'bg-white/5'}`}>
-              <div className="w-4 h-4 rounded-full flex-shrink-0 border-2 border-white/30" style={{ backgroundColor: s.hex, boxShadow: current ? `0 0 16px ${s.hex}` : 'none' }} />
-              <div className="flex-1 font-medium">{s.name}</div>
-              {s.interchange && <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/40">⇄ Change</Badge>}
-              {isDest && <Badge className="bg-rose-500/20 text-rose-300 border-rose-500/40">Destination</Badge>}
-              {current && <Volume2 className="w-4 h-4 text-cyan-300 animate-pulse" />}
-            </div>
+            <motion.div key={i} animate={{ scale: cur ? 1.02 : 1 }} className={`flex items-center gap-3 p-2.5 rounded-xl transition-all ${cur ? 'bg-cyan-400/15 ring-1 ring-cyan-400/50' : passed ? 'opacity-40' : 'bg-white/5'}`}>
+              <div className="w-4 h-4 rounded-full flex-shrink-0 border-2" style={{ backgroundColor: passed ? s.hex : '#06060b', borderColor: s.hex, boxShadow: cur ? `0 0 16px ${s.hex}` : 'none' }} />
+              <div className="flex-1 font-medium text-sm">{s.name}</div>
+              {s.interchange && <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/40 text-[9px]">⇄ Change</Badge>}
+              {isDest && <Badge className="bg-rose-500/20 text-rose-300 border-rose-500/40 text-[9px]">Destination</Badge>}
+              {cur && <Volume2 className="w-3.5 h-3.5 text-cyan-300 animate-pulse" />}
+            </motion.div>
           )
         })}
       </div>
@@ -650,19 +957,29 @@ function ChatTab({ user, flashPoints, refreshUser }) {
   const [threadOpen, setThreadOpen] = useState(null)
   const [muted, setMuted] = useState({})
   const [blocked, setBlocked] = useState({})
+  const [reported, setReported] = useState({})
+  const [stations, setStations] = useState([])
+  const [station, setStation] = useState(null) // {id, name} or null = global
+  const [stationPickerOpen, setStationPickerOpen] = useState(false)
+  const [stationQuery, setStationQuery] = useState('')
   const scrollRef = useRef(null)
 
+  useEffect(() => {
+    fetch(`${API}/metro/stations`).then(r => r.json()).then(setStations)
+  }, [])
+
   const load = async () => {
-    const r = await fetch(`${API}/chat/messages`)
+    const url = station ? `${API}/chat/messages?station=${station.id}` : `${API}/chat/messages`
+    const r = await fetch(url)
     const m = await r.json()
     setMessages(m)
   }
-  useEffect(() => { load(); const i = setInterval(load, 4000); return () => clearInterval(i) }, [])
+  useEffect(() => { load(); const i = setInterval(load, 4000); return () => clearInterval(i) }, [station?.id])
   useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight }, [messages.length])
 
   const send = async () => {
     if (!text.trim()) return
-    await fetch(`${API}/chat/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: user.id, nickname: user.nickname, avatar: user.avatar, text: text.trim() }) })
+    await fetch(`${API}/chat/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: user.id, nickname: user.nickname, avatar: user.avatar, photo: user.photo, station: station?.id || null, text: text.trim() }) })
     setText('')
     load()
   }
@@ -685,23 +1002,44 @@ function ChatTab({ user, flashPoints, refreshUser }) {
     refreshUser()
   }
 
+  const filteredStations = stationQuery ? stations.filter(s => s.name.toLowerCase().includes(stationQuery.toLowerCase())).slice(0, 50) : stations.slice(0, 50)
+
   return (
     <div className="pb-32">
-      <div className="flex items-center justify-between mb-3 pt-2">
-        <h2 className="text-lg font-bold">Community Chat</h2>
-        <Badge variant="outline" className="text-[10px] border-emerald-400/40 text-emerald-300">● Live · {messages.length} msgs</Badge>
+      {/* Station search header */}
+      <div className="pt-2 pb-3 sticky top-[60px] z-20 bg-[#06060b]/95 backdrop-blur -mx-4 px-4 border-b border-white/10">
+        <button onClick={() => setStationPickerOpen(true)} className="w-full flex items-center gap-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2.5">
+          {station ? (
+            <>
+              <Train className="w-4 h-4 text-cyan-300" />
+              <span className="text-sm font-bold flex-1 text-left">{station.name}</span>
+              <button onClick={(e) => { e.stopPropagation(); setStation(null) }} className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300">leave room</button>
+            </>
+          ) : (
+            <>
+              <MapPin className="w-4 h-4 text-slate-400" />
+              <span className="text-sm text-slate-400 flex-1 text-left">Search a station to open its chatroom...</span>
+              <ChevronRight className="w-4 h-4 text-slate-500" />
+            </>
+          )}
+        </button>
       </div>
 
-      <div ref={scrollRef} className="space-y-3 max-h-[calc(100vh-280px)] overflow-y-auto pr-1">
-        {messages.length === 0 && <div className="text-center text-slate-500 text-sm py-12">No messages yet. Be the first to say hi! 👋</div>}
+      <div className="flex items-center justify-between mb-3 pt-3">
+        <h2 className="text-lg font-bold">{station ? `🚇 ${station.name} room` : 'Global Community'}</h2>
+        <Badge variant="outline" className="text-[10px] border-emerald-400/40 text-emerald-300">● Live · {messages.length}</Badge>
+      </div>
+
+      <div ref={scrollRef} className="space-y-3 max-h-[calc(100vh-340px)] overflow-y-auto pr-1">
+        {messages.length === 0 && <div className="text-center text-slate-500 text-sm py-12">{station ? `No chatter yet at ${station.name}. Say hi! 👋` : 'No messages yet in global chat. Be the first to say hi! 👋'}</div>}
         {messages.filter(m => !blocked[m.userId]).map(m => (
-          <MessageRow key={m.id} m={m} me={user} onVote={vote} onOpenThread={() => setThreadOpen(m)} muted={muted[m.userId]} onMute={() => setMuted(s => ({ ...s, [m.userId]: !s[m.userId] }))} onBlock={() => setBlocked(s => ({ ...s, [m.userId]: true }))} flashPoints={flashPoints} />
+          <MessageRow key={m.id} m={m} me={user} onVote={vote} onOpenThread={() => setThreadOpen(m)} muted={muted[m.userId]} onMute={() => setMuted(s => ({ ...s, [m.userId]: !s[m.userId] }))} onBlock={() => { setBlocked(s => ({ ...s, [m.userId]: true })); toast.success(`${m.nickname} blocked`) }} onReport={() => { setReported(s => ({ ...s, [m.userId]: true })); toast.success(`${m.nickname} reported to moderators`) }} flashPoints={flashPoints} />
         ))}
       </div>
 
       <div className="fixed bottom-16 left-1/2 -translate-x-1/2 w-full max-w-md px-4 py-3 bg-[#06060b]/95 backdrop-blur-xl border-t border-white/10">
         <div className="flex gap-2">
-          <Input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} placeholder="Type a message..." className="bg-black/40 border-white/10" />
+          <Input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} placeholder={station ? `Message ${station.name}...` : 'Message global community...'} className="bg-black/40 border-white/10" />
           <Button onClick={send} className="bg-cyan-400 hover:bg-cyan-500 text-black px-3"><Send className="w-4 h-4" /></Button>
         </div>
       </div>
@@ -717,7 +1055,7 @@ function ChatTab({ user, flashPoints, refreshUser }) {
               </div>
               <Card className="p-3 bg-white/5 border-white/10">
                 <div className="flex items-center gap-2 mb-1">
-                  <span className="text-xl">{threadOpen.avatar}</span>
+                  <AvatarDisplay avatar={threadOpen.avatar} photo={threadOpen.photo} size={22} />
                   <span className="font-bold">{threadOpen.nickname}</span>
                 </div>
                 <div className="text-sm">{threadOpen.text}</div>
@@ -730,25 +1068,44 @@ function ChatTab({ user, flashPoints, refreshUser }) {
           )}
         </DialogContent>
       </Dialog>
+
+      {/* Station picker modal */}
+      <Dialog open={stationPickerOpen} onOpenChange={setStationPickerOpen}>
+        <DialogContent className="bg-[#0a0a18] border-white/10 text-white max-w-md">
+          <DialogHeader><DialogTitle className="flex items-center gap-2"><Train className="w-5 h-5 text-cyan-300" /> Pick a Station Chatroom</DialogTitle></DialogHeader>
+          <Input autoFocus placeholder="Search 262 Delhi Metro stations..." value={stationQuery} onChange={e => setStationQuery(e.target.value)} className="bg-black/40 border-white/10" />
+          <div className="max-h-[55vh] overflow-y-auto -mx-2">
+            <button onClick={() => { setStation(null); setStationPickerOpen(false); setStationQuery('') }} className="w-full text-left px-3 py-2.5 hover:bg-white/10 rounded text-sm flex items-center gap-2 border-b border-white/5">
+              <Users className="w-4 h-4 text-cyan-300" /> Global Community Chat
+            </button>
+            {filteredStations.map(s => (
+              <button key={s.id} onClick={() => { setStation(s); setStationPickerOpen(false); setStationQuery('') }} className="w-full text-left px-3 py-2.5 hover:bg-white/10 rounded text-sm flex items-center gap-2">
+                <Train className="w-3 h-3 text-slate-500" /> {s.name}
+              </button>
+            ))}
+            {filteredStations.length === 0 && <div className="text-center text-slate-500 py-4 text-sm">No stations match</div>}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
 
-function MessageRow({ m, me, onVote, onOpenThread, muted, onMute, onBlock, flashPoints }) {
+function MessageRow({ m, me, onVote, onOpenThread, muted, onMute, onBlock, onReport, flashPoints }) {
   const isMine = m.userId === me.id
   const upCount = (m.upvotes || []).length
   const downCount = (m.downvotes || []).length
-  const score = upCount - downCount
   const userVoted = (m.upvotes || []).includes(me.id) ? 'up' : (m.downvotes || []).includes(me.id) ? 'down' : null
   const sendFriend = async () => {
     await fetch(`${API}/friend/request`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fromId: me.id, toId: m.userId }) })
     toast.success(`Friend request sent to ${m.nickname}`)
   }
-  const report = () => { onBlock(); toast.success(`${m.nickname} reported & blocked instantly`) }
 
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: muted ? 0.4 : 1, y: 0 }} className={`flex gap-2 ${isMine ? 'flex-row-reverse' : ''}`}>
-      <div className="text-2xl flex-shrink-0 select-none">{m.avatar}</div>
+      <div className="flex-shrink-0">
+        <AvatarDisplay avatar={m.avatar} photo={m.photo} size={32} />
+      </div>
       <div className={`flex-1 max-w-[80%] ${isMine ? 'items-end' : 'items-start'} flex flex-col`}>
         <div className="flex items-center gap-2 mb-1 text-[10px]">
           <span className="font-bold text-cyan-300">{m.nickname}</span>
@@ -760,9 +1117,10 @@ function MessageRow({ m, me, onVote, onOpenThread, muted, onMute, onBlock, flash
               <DropdownMenuContent className="bg-[#0a0a18] border-white/10 text-white">
                 <DropdownMenuItem onClick={sendFriend}><UserPlus className="w-3 h-3 mr-2" />Send Friend Request</DropdownMenuItem>
                 <DropdownMenuItem disabled className="opacity-50"><MapPinned className="w-3 h-3 mr-2" />Share Location (off)</DropdownMenuItem>
-                <DropdownMenuSeparator className="bg-white/10" />
                 <DropdownMenuItem onClick={onMute}><BellOff className="w-3 h-3 mr-2" />{muted ? 'Unmute' : 'Mute / Sound Off'}</DropdownMenuItem>
-                <DropdownMenuItem onClick={report} className="text-rose-400"><ShieldAlert className="w-3 h-3 mr-2" />Report & Block</DropdownMenuItem>
+                <DropdownMenuSeparator className="bg-white/10" />
+                <DropdownMenuItem onClick={onReport} className="text-amber-300"><ShieldAlert className="w-3 h-3 mr-2" />Report User</DropdownMenuItem>
+                <DropdownMenuItem onClick={onBlock} className="text-rose-400"><X className="w-3 h-3 mr-2" />Block User</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -832,7 +1190,7 @@ function FriendsTab({ user, flashPoints, refreshUser, openMeetup }) {
           <div className="space-y-2">
             {incomingDetailed.filter(r => r.from).map(r => (
               <motion.div key={r.id} initial={{ x: -20, opacity: 0 }} animate={{ x: 0, opacity: 1 }} className="flex items-center gap-3 p-3 rounded-xl bg-white/5 border border-white/10">
-                <span className="text-2xl">{r.from.avatar}</span>
+                <AvatarDisplay avatar={r.from.avatar} photo={r.from.photo} size={36} />
                 <div className="flex-1">
                   <div className="font-bold text-sm">{r.from.nickname}</div>
                   <div className="text-[10px] text-slate-400">{r.from.tier}</div>
@@ -853,7 +1211,7 @@ function FriendsTab({ user, flashPoints, refreshUser, openMeetup }) {
             const isBuddy = (user.meetupBuddies || []).includes(f.id)
             return (
               <button key={f.id} onClick={() => setActiveChat(f)} className="w-full flex items-center gap-3 p-3 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 transition">
-                <span className="text-2xl">{f.avatar}</span>
+                <AvatarDisplay avatar={f.avatar} photo={f.photo} size={36} />
                 <div className="flex-1 text-left">
                   <div className="font-bold text-sm flex items-center gap-2">{f.nickname}{isBuddy && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-black font-black">⚡ Meetup Buddy</span>}</div>
                   <div className="text-[10px] text-slate-400">{f.tier} · {f.points} pts</div>
@@ -928,8 +1286,8 @@ function PrivateChat({ user, other, onBack }) {
   return (
     <div className="pb-32 pt-2">
       <div className="flex items-center gap-3 pb-3 border-b border-white/10 mb-3">
-        <button onClick={onBack} className="text-slate-400"><X className="w-5 h-5" /></button>
-        <span className="text-2xl">{other.avatar}</span>
+        <button onClick={onBack} className="text-slate-400 p-1.5 -ml-1 rounded-full hover:bg-white/10"><ChevronRight className="w-5 h-5 rotate-180" /></button>
+        <AvatarDisplay avatar={other.avatar} photo={other.photo} size={40} />
         <div>
           <div className="font-bold text-sm flex items-center gap-2">
             {other.nickname}
@@ -995,7 +1353,7 @@ function LeaderboardTab({ user }) {
           return (
             <motion.div key={u.id} initial={{ x: -20, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: i * 0.04 }} className={`flex items-center gap-3 p-3 rounded-xl ${mine ? 'bg-cyan-500/20 border-2 border-cyan-400 ring-2 ring-cyan-400/30' : 'bg-white/5 border border-white/10'}`}>
               <div className={`w-8 text-center font-black ${i === 0 ? 'text-amber-300 text-xl' : i === 1 ? 'text-slate-300' : i === 2 ? 'text-orange-400' : 'text-slate-500'}`}>{i === 0 ? '👑' : `#${i + 1}`}</div>
-              <span className="text-2xl">{u.avatar}</span>
+              <AvatarDisplay avatar={u.avatar} photo={u.photo} size={36} />
               <div className="flex-1">
                 <div className="font-bold text-sm">{u.nickname} {mine && <span className="text-[10px] text-cyan-300">(you)</span>}</div>
                 <div className="text-[10px]"><span className={`bg-gradient-to-r ${t.color} bg-clip-text text-transparent font-bold`}>{t.icon} {t.name}</span></div>
@@ -1013,8 +1371,9 @@ function LeaderboardTab({ user }) {
 }
 
 // ============== PROFILE ==============
-function ProfileTab({ user, onLogout, openLegal, openHelp, openMeetup }) {
+function ProfileTab({ user, setUser, onLogout, openLegal, openHelp, openMeetup }) {
   const [qrUrl, setQrUrl] = useState('')
+  const [editOpen, setEditOpen] = useState(false)
   const t = tierOf(user.points || 0)
   const nextTier = TIERS.find(x => x.min > (user.points || 0))
   const progress = nextTier ? Math.min(100, ((user.points - t.min) / (nextTier.min - t.min)) * 100) : 100
@@ -1028,9 +1387,12 @@ function ProfileTab({ user, onLogout, openLegal, openHelp, openMeetup }) {
       <Card className={`p-6 bg-gradient-to-br ${t.color} text-center relative overflow-hidden`}>
         <div className="absolute inset-0 bg-black/30" />
         <div className="relative">
-          <div className="text-6xl mb-2">{user.avatar}</div>
+          <div className="flex justify-center mb-2">
+            <AvatarDisplay avatar={user.avatar} photo={user.photo} size={88} />
+          </div>
           <div className="text-xl font-black">{user.nickname}</div>
           <div className="text-xs opacity-80">{user.realName}</div>
+          {user.email && <div className="text-[10px] opacity-70 mt-0.5">{user.email}</div>}
           <div className="mt-3 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/40">
             <span>{t.icon}</span><span className="text-sm font-bold">{t.name}</span>
           </div>
@@ -1039,6 +1401,9 @@ function ProfileTab({ user, onLogout, openLegal, openHelp, openMeetup }) {
           <div className="mt-2 h-2 bg-black/40 rounded-full overflow-hidden">
             <div className="h-full bg-white rounded-full transition-all" style={{ width: `${progress}%` }} />
           </div>
+          <Button onClick={() => setEditOpen(true)} className="mt-4 bg-white/20 hover:bg-white/30 text-white font-bold text-xs h-9 backdrop-blur">
+            ✏️ Edit Profile
+          </Button>
         </div>
       </Card>
 
@@ -1078,7 +1443,83 @@ function ProfileTab({ user, onLogout, openLegal, openHelp, openMeetup }) {
           </div>
         </button>
       </div>
+
+      <EditProfileModal open={editOpen} onClose={() => setEditOpen(false)} user={user} setUser={setUser} />
     </div>
+  )
+}
+
+// ============== EDIT PROFILE MODAL ==============
+function EditProfileModal({ open, onClose, user, setUser }) {
+  const [realName, setRealName] = useState(user.realName || '')
+  const [nickname, setNickname] = useState(user.nickname || '')
+  const [avatar, setAvatar] = useState(user.avatar || '🧑')
+  const [photo, setPhoto] = useState(user.photo || null)
+  const [saving, setSaving] = useState(false)
+  const fileRef = useRef(null)
+  const avatars = ['🧑', '👩', '🧔', '👨‍🦱', '👩‍🦰', '🧑‍🚀', '🦸', '🧝', '🧞', '🐱', '🐯', '🦊', '🐼', '🐸', '🦉', '🚇']
+
+  useEffect(() => {
+    if (open) {
+      setRealName(user.realName || ''); setNickname(user.nickname || ''); setAvatar(user.avatar || '🧑'); setPhoto(user.photo || null)
+    }
+  }, [open, user])
+
+  const onFile = async (e) => {
+    const f = e.target.files?.[0]
+    if (!f) return
+    toast.loading('Compressing photo...', { id: 'pc' })
+    const dataUrl = await compressImageToDataUrl(f, 400, 100)
+    setPhoto(dataUrl); setAvatar('🖼️')
+    toast.success('Photo ready', { id: 'pc' })
+  }
+
+  const removePhoto = () => { setPhoto(null); setAvatar(user.avatar || '🧑') }
+
+  const save = async () => {
+    setSaving(true)
+    const r = await fetch(`${API}/users/${user.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ realName, nickname, avatar, photo }) })
+    const u = await r.json()
+    setSaving(false)
+    setUser(u); onClose(); toast.success('Profile updated ✓')
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="bg-[#0a0a18] border-white/10 text-white max-w-md max-h-[90vh] overflow-y-auto">
+        <DialogHeader><DialogTitle className="flex items-center gap-2">✏️ Edit Your Profile</DialogTitle></DialogHeader>
+        <div className="space-y-4">
+          <div className="flex justify-center">
+            <div className="relative">
+              <AvatarDisplay avatar={avatar} photo={photo} size={96} />
+              <button onClick={() => fileRef.current?.click()} className="absolute -bottom-2 -right-2 w-9 h-9 rounded-full bg-cyan-400 text-black flex items-center justify-center shadow-lg hover:bg-cyan-500" title="Upload photo">
+                <Camera className="w-4 h-4" />
+              </button>
+              {photo && (
+                <button onClick={removePhoto} className="absolute -top-1 -left-1 w-7 h-7 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-lg" title="Remove photo">
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+              <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFile} />
+            </div>
+          </div>
+          <Field label="Real Name" value={realName} onChange={setRealName} placeholder="Your full name" />
+          <Field label="Nickname (shown in chats)" value={nickname} onChange={setNickname} placeholder="Pick a unique handle" />
+          <div>
+            <label className="text-[10px] uppercase tracking-wider text-slate-400">Or pick an emoji avatar</label>
+            <div className="grid grid-cols-8 gap-2 mt-2">
+              {avatars.map(a => (
+                <button key={a} type="button" onClick={() => { setAvatar(a); setPhoto(null) }} className={`text-2xl rounded-xl aspect-square flex items-center justify-center transition-all ${avatar === a && !photo ? 'bg-cyan-400/30 ring-2 ring-cyan-400 scale-110' : 'bg-black/40 hover:bg-white/10'}`}>{a}</button>
+              ))}
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={onClose} className="flex-1 border-white/10 bg-white/5">Cancel</Button>
+            <Button onClick={save} disabled={saving} className="flex-1 bg-gradient-to-r from-blue-500 via-pink-500 to-orange-500 text-white font-bold">{saving ? 'Saving...' : 'Save Changes'}</Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -1110,7 +1551,13 @@ function MeetupModal({ open, onClose, user, flashPoints, refreshUser }) {
   return (
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="bg-[#0a0a18] border-white/10 text-white max-w-md p-0 overflow-hidden">
-        <DialogHeader className="px-6 pt-6"><DialogTitle className="flex items-center gap-2"><Sparkles className="w-5 h-5 text-pink-300" /> We Meet Here · Dual Verification</DialogTitle></DialogHeader>
+        <DialogHeader className="px-6 pt-5 pb-3 border-b border-white/10">
+          <div className="flex items-center justify-between">
+            <button onClick={onClose} className="text-slate-300 p-1.5 -ml-1 rounded-full hover:bg-white/10 flex items-center gap-1 text-xs"><ChevronRight className="w-4 h-4 rotate-180" /> Back</button>
+            <DialogTitle className="flex items-center gap-2 text-base"><Sparkles className="w-5 h-5 text-pink-300" /> We Meet Here</DialogTitle>
+            <button onClick={onClose} className="text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+          </div>
+        </DialogHeader>
         <div className="grid grid-rows-2 gap-0">
           <div className="p-6 border-b border-white/10 bg-gradient-to-br from-cyan-500/10 to-blue-500/10">
             <div className="text-[10px] uppercase font-bold text-cyan-300 mb-2">① Your QR (let your buddy scan)</div>
