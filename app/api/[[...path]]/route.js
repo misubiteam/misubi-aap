@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { MongoClient } from 'mongodb'
 import { v4 as uuidv4 } from 'uuid'
-import { listStations, findThreeRoutes, findRoute } from '@/lib/metro'
+import { listStations, findThreeRoutes, findRoute, listLines } from '@/lib/metro'
 
 const MONGO_URL = process.env.MONGO_URL
 const DB_NAME = process.env.DB_NAME || 'metrobuddy'
@@ -256,6 +256,10 @@ async function handle(req, ctx) {
 
     if (path === '/metro/stations' && method === 'GET') {
       return cors(NextResponse.json(listStations()))
+    }
+
+    if (path === '/metro/lines' && method === 'GET') {
+      return cors(NextResponse.json(listLines()))
     }
 
     if (path === '/metro/route' && method === 'GET') {

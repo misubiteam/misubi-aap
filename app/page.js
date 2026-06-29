@@ -9,6 +9,7 @@ import {
   ThumbsUp, ThumbsDown, CheckCircle2, XCircle, MoreVertical, UserPlus, MapPinned, ShieldAlert, BellOff,
   Send, Image as ImageIcon, QrCode, Camera, ScanLine, X, ChevronRight, Shield, HelpCircle, FileText,
   Zap, Train, Sparkles, Clock, Route, Repeat, ArrowRight, LogOut, Crown, Star,
+  ArrowLeftRight, ArrowUpDown, Map, Share2,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -250,20 +251,58 @@ function RoutesTab({ user, flashPoints, refreshUser }) {
   const [activeRoute, setActiveRoute] = useState(null)
   const [loading, setLoading] = useState(false)
   const [routeKind, setRouteKind] = useState('shortest')
+  const [direction, setDirection] = useState('route') // 'route' or 'return'
+  const [mapOpen, setMapOpen] = useState(false)
 
   useEffect(() => {
     fetch(`${API}/metro/stations`).then(r => r.json()).then(setStations)
   }, [])
 
-  const generateRoutes = async () => {
-    if (!from || !to || from === to) return toast.error('Please choose distinct stations')
+  const generateRoutes = async (overrideFrom, overrideTo) => {
+    const f = overrideFrom ?? from
+    const t = overrideTo ?? to
+    if (!f || !t || f === t) return toast.error('Please choose distinct stations')
     setLoading(true)
-    const r = await fetch(`${API}/metro/route?from=${from}&to=${to}`)
+    const r = await fetch(`${API}/metro/route?from=${f}&to=${t}`)
     const data = await r.json()
     setLoading(false)
     if (data.error) return toast.error(data.error)
     setRoutes(data.routes)
     setRouteKind('shortest')
+  }
+
+  const swap = () => {
+    const nf = to, nt = from
+    setFrom(nf); setTo(nt)
+    if (routes) generateRoutes(nf, nt)
+  }
+
+  const toggleDirection = (val) => {
+    if (val === direction) return
+    setDirection(val)
+    if (from && to) {
+      const nf = to, nt = from
+      setFrom(nf); setTo(nt)
+      if (routes) generateRoutes(nf, nt)
+    }
+  }
+
+  const share = async () => {
+    if (!routes) return
+    const fromName = stations.find(s => s.id === from)?.name
+    const toName = stations.find(s => s.id === to)?.name
+    const r = routes.find(x => x.kind === routeKind) || routes[0]
+    const stops = r.segments.flatMap(s => s.stops.map(x => x.name)).filter((v, i, a) => a.indexOf(v) === i)
+    const text = `🚇 Misubi Route\n${fromName} → ${toName}\n⏱ ${r.timeMin} min · 💰 ₹${r.fare} · 🔁 ${r.interchanges} change(s)\n${stops.join(' → ')}`
+    if (navigator.share) {
+      try { await navigator.share({ title: 'Misubi Route', text }); return } catch (_) { /* fallback to clipboard */ }
+    }
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success('Route copied to clipboard')
+    } catch {
+      toast.error('Share not supported')
+    }
   }
 
   if (activeRoute) return <ActiveJourney route={activeRoute} onExit={() => setActiveRoute(null)} flashPoints={flashPoints} user={user} refreshUser={refreshUser} stations={stations} />
@@ -276,8 +315,11 @@ function RoutesTab({ user, flashPoints, refreshUser }) {
     <div className="space-y-4 pt-2">
       {/* Red banner header like Delhi Metro */}
       {fromName && toName && routes && (
-        <div className="-mx-4 px-4 py-3 bg-gradient-to-r from-rose-600 to-red-700 text-white font-bold shadow-lg">
+        <div className="-mx-4 px-4 py-3 bg-gradient-to-r from-rose-600 to-red-700 text-white font-bold shadow-lg flex items-center justify-between">
           <div className="text-sm">{fromName} to {toName}</div>
+          <button onClick={swap} className="text-[10px] bg-white/20 hover:bg-white/30 px-2 py-1 rounded-md font-bold flex items-center gap-1">
+            <ArrowLeftRight className="w-3 h-3" /> Swap
+          </button>
         </div>
       )}
 
@@ -288,8 +330,32 @@ function RoutesTab({ user, flashPoints, refreshUser }) {
         </div>
         <div className="space-y-3">
           <StationSelect label="From" icon={<MapPin className="w-5 h-5 text-emerald-400" />} stations={stations} value={from} onChange={setFrom} placeholder="Current station" />
+          <div className="flex justify-center -my-1">
+            <button onClick={swap} className="p-2 rounded-full bg-white/10 hover:bg-white/20 border border-white/10 transition-transform hover:rotate-180 duration-300" title="Swap from / to">
+              <ArrowUpDown className="w-4 h-4 text-cyan-300" />
+            </button>
+          </div>
           <StationSelect label="To" icon={<MapPinned className="w-5 h-5 text-rose-400" />} stations={stations} value={to} onChange={setTo} placeholder="Destination station" />
-          <Button onClick={generateRoutes} disabled={loading} className="w-full bg-gradient-to-r from-blue-500 via-pink-500 to-orange-500 text-white font-bold h-11">
+
+          {/* Action bar - Route / Return / Map / Share */}
+          <div className="grid grid-cols-4 gap-2">
+            <button onClick={() => toggleDirection('route')} className={`px-2 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${direction === 'route' ? 'bg-cyan-500 text-black' : 'bg-white/5 text-slate-300 border border-white/10'}`}>
+              <span className={`w-2.5 h-2.5 rounded-full inline-block ${direction === 'route' ? 'bg-black' : 'bg-cyan-400/40'}`} />
+              Route
+            </button>
+            <button onClick={() => toggleDirection('return')} className={`px-2 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${direction === 'return' ? 'bg-cyan-500 text-black' : 'bg-white/5 text-slate-300 border border-white/10'}`}>
+              <span className={`w-2.5 h-2.5 rounded-full inline-block ${direction === 'return' ? 'bg-black' : 'bg-cyan-400/40'}`} />
+              Return
+            </button>
+            <button onClick={() => setMapOpen(true)} className="px-2 py-2 rounded-lg text-xs font-bold bg-white/5 text-slate-200 border border-white/10 hover:bg-white/10 flex items-center justify-center gap-1.5">
+              <Map className="w-3.5 h-3.5" /> Map
+            </button>
+            <button onClick={share} disabled={!routes} className="px-2 py-2 rounded-lg text-xs font-bold bg-white/5 text-slate-200 border border-white/10 hover:bg-white/10 flex items-center justify-center gap-1.5 disabled:opacity-40">
+              <Share2 className="w-3.5 h-3.5" /> Share
+            </button>
+          </div>
+
+          <Button onClick={() => generateRoutes()} disabled={loading} className="w-full bg-gradient-to-r from-blue-500 via-pink-500 to-orange-500 text-white font-bold h-11">
             <Navigation className="w-4 h-4 mr-2" /> {loading ? 'Finding routes...' : 'Find Routes'}
           </Button>
         </div>
@@ -341,6 +407,8 @@ function RoutesTab({ user, flashPoints, refreshUser }) {
           <div className="text-[10px] mt-2 text-slate-600">{stations.length} stations · 10 lines available</div>
         </div>
       )}
+
+      <MetroMapModal open={mapOpen} onClose={() => setMapOpen(false)} highlightFrom={from} highlightTo={to} />
     </div>
   )
 }
@@ -1074,6 +1142,95 @@ function MeetupModal({ open, onClose, user, flashPoints, refreshUser }) {
         </div>
       </DialogContent>
     </Dialog>
+  )
+}
+
+// ============== METRO MAP MODAL ==============
+function MetroMapModal({ open, onClose, highlightFrom, highlightTo }) {
+  const [lines, setLines] = useState([])
+  const [activeColor, setActiveColor] = useState(null)
+  useEffect(() => {
+    if (open && lines.length === 0) fetch(`${API}/metro/lines`).then(r => r.json()).then(setLines)
+  }, [open, lines.length])
+
+  const filtered = activeColor ? lines.filter(l => l.color === activeColor) : lines
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="bg-[#0a0a18] border-white/10 text-white max-w-md max-h-[90vh] overflow-hidden p-0 flex flex-col">
+        <DialogHeader className="px-5 pt-5 pb-3 border-b border-white/10">
+          <DialogTitle className="flex items-center gap-2"><Map className="w-5 h-5 text-cyan-300" /> Delhi Metro Network Map</DialogTitle>
+          <div className="text-[10px] text-slate-400">{lines.length} lines · 262 stations</div>
+        </DialogHeader>
+
+        {/* Legend / line filter */}
+        <div className="px-4 py-3 border-b border-white/10 flex gap-2 overflow-x-auto">
+          <button onClick={() => setActiveColor(null)} className={`text-[10px] px-2 py-1 rounded-full whitespace-nowrap font-bold ${!activeColor ? 'bg-white text-black' : 'bg-white/10 text-slate-300'}`}>All lines</button>
+          {lines.map(l => (
+            <button key={l.color} onClick={() => setActiveColor(l.color === activeColor ? null : l.color)} className="text-[10px] px-2 py-1 rounded-full whitespace-nowrap font-bold flex items-center gap-1 transition" style={{ backgroundColor: l.color === activeColor ? l.hex : 'rgba(255,255,255,0.06)', color: l.color === activeColor ? '#000' : '#cbd5e1' }}>
+              <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: l.hex }} />
+              {l.color}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
+          {filtered.map(line => (
+            <div key={line.color}>
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-3 h-3 rounded-full" style={{ backgroundColor: line.hex, boxShadow: `0 0 10px ${line.hex}` }} />
+                <div>
+                  <div className="text-sm font-bold" style={{ color: line.hex }}>{line.name}</div>
+                  <div className="text-[10px] text-slate-400">{line.desc} · {line.stops.length} stops</div>
+                </div>
+              </div>
+              <MapLineTrack line={line} highlight={[highlightFrom, highlightTo].filter(Boolean)} />
+            </div>
+          ))}
+          {filtered.length === 0 && (
+            <div className="text-center text-slate-500 py-10 text-sm">Loading metro lines...</div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function MapLineTrack({ line, highlight }) {
+  const ROW = 32
+  return (
+    <div className="relative pl-2" style={{ minHeight: line.stops.length * ROW }}>
+      <div
+        className="absolute rounded-full"
+        style={{
+          backgroundColor: line.hex,
+          left: 8,
+          top: ROW / 2,
+          height: (line.stops.length - 1) * ROW,
+          width: 4,
+          boxShadow: `0 0 8px ${line.hex}99`,
+        }}
+      />
+      {line.stops.map((stop, i) => {
+        const isHL = highlight.includes(stop.id)
+        return (
+          <div key={i} className="relative flex items-center gap-3" style={{ height: ROW }}>
+            <div
+              className="rounded-full shrink-0 z-10 ring-2 ring-[#0a0a18]"
+              style={{
+                width: isHL ? 18 : 12,
+                height: isHL ? 18 : 12,
+                marginLeft: isHL ? 0 : 3,
+                backgroundColor: '#0a0a18',
+                border: `3px solid ${line.hex}`,
+                boxShadow: isHL ? `0 0 16px ${line.hex}` : 'none',
+              }}
+            />
+            <span className={`text-xs ${isHL ? 'text-white font-bold' : 'text-slate-300'}`}>{stop.name}</span>
+            {isHL && <Badge className="text-[8px] px-1.5 py-0 bg-white text-black ml-1">selected</Badge>}
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
