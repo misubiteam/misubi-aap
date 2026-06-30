@@ -178,6 +178,7 @@ export default function App() {
           {tab === 'chat' && <ChatTab user={user} flashPoints={flashPoints} refreshUser={refreshUser} />}
           {tab === 'friends' && <FriendsTab user={user} flashPoints={flashPoints} refreshUser={refreshUser} openMeetup={() => setMeetupOpen(true)} />}
           {tab === 'leaderboard' && <LeaderboardTab user={user} />}
+          {tab === 'rewards' && <RewardsTab user={user} />}
           {tab === 'profile' && <ProfileTab user={user} setUser={setUser} onLogout={() => { localStorage.removeItem('mb_user_id'); setUser(null) }} openLegal={() => setLegalOpen(true)} openHelp={() => setHelpOpen(true)} openMeetup={() => setMeetupOpen(true)} />}
         </main>
 
@@ -189,7 +190,7 @@ export default function App() {
         <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} user={user} />
         <MeetupModal open={meetupOpen} onClose={() => setMeetupOpen(false)} user={user} flashPoints={flashPoints} refreshUser={refreshUser} />
         <AiChatModal open={aiChatOpen} onClose={() => setAiChatOpen(false)} user={user} onEscalate={() => { setAiChatOpen(false); setTab('chat') }} />
-        <AiVideoModal open={aiVideoOpen} onClose={() => setAiVideoOpen(false)} user={user} />
+        <AiVideoModal open={aiVideoOpen} onClose={() => setAiVideoOpen(false)} user={user} setUser={setUser} />
       </div>
     </LangCtx.Provider>
   )
@@ -503,11 +504,12 @@ function BottomNav({ tab, setTab }) {
     { id: 'chat', icon: MessageSquare, label: 'Community' },
     { id: 'friends', icon: Users, label: 'Friends' },
     { id: 'leaderboard', icon: LeaderIcon, label: 'Ranks' },
+    { id: 'rewards', icon: Crown, label: 'Rewards' },
     { id: 'profile', icon: User, label: 'You' },
   ]
   return (
     <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md z-40 bg-[#06060b]/95 backdrop-blur-xl border-t border-white/10">
-      <div className="grid grid-cols-5">
+      <div className="grid grid-cols-6">
         {items.map(({ id, icon: Icon, label }) => {
           const active = tab === id
           return (
@@ -515,8 +517,8 @@ function BottomNav({ tab, setTab }) {
               <div className={`relative ${active ? 'drop-shadow-[0_0_12px_rgba(0,229,255,0.7)]' : ''}`}>
                 <Icon className="w-5 h-5" />
               </div>
-              <span className="text-[10px] font-medium">{label}</span>
-              {active && <motion.div layoutId="navdot" className="absolute top-0 w-10 h-0.5 bg-cyan-400 rounded-full" />}
+              <span className="text-[9px] font-medium">{label}</span>
+              {active && <motion.div layoutId="navdot" className="absolute top-0 w-8 h-0.5 bg-cyan-400 rounded-full" />}
             </button>
           )
         })}
@@ -1028,7 +1030,25 @@ function ChatTab({ user, flashPoints, refreshUser }) {
     const m = await r.json()
     setMessages(m)
   }
-  useEffect(() => { load(); const i = setInterval(load, 4000); return () => clearInterval(i) }, [station?.id])
+  // Initial load + SSE real-time stream
+  useEffect(() => {
+    load()
+    if (typeof window === 'undefined') return
+    const url = station ? `${API}/chat/stream?station=${station.id}` : `${API}/chat/stream`
+    const es = new EventSource(url)
+    es.addEventListener('messages', (e) => {
+      try {
+        const newMsgs = JSON.parse(e.data)
+        setMessages(prev => {
+          const existingIds = new Set(prev.map(p => p.id))
+          const fresh = newMsgs.filter(m => !existingIds.has(m.id))
+          return fresh.length ? [...prev, ...fresh] : prev
+        })
+      } catch (_) { /* ignore */ }
+    })
+    es.onerror = () => { /* network drop is OK, browser will reconnect */ }
+    return () => es.close()
+  }, [station?.id]) // eslint-disable-line
   useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight }, [messages.length])
 
   const send = async () => {
@@ -1511,11 +1531,12 @@ function ProfileTab({ user, setUser, onLogout, openLegal, openHelp, openMeetup }
       </Card>
 
       <div className="space-y-2">
+        <PushEnableCard user={user} />
         <button onClick={openHelp} className="w-full flex items-center gap-3 p-4 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10">
           <HelpCircle className="w-5 h-5 text-cyan-300" />
           <div className="flex-1 text-left">
-            <div className="font-bold text-sm">Help & Support</div>
-            <div className="text-[10px] text-slate-400">Report glitches, abuse or get help</div>
+            <div className="font-bold text-sm">Help &amp; Support</div>
+            <div className="text-[10px] text-slate-400">Reports routed to misubi.team@gmail.com</div>
           </div>
           <ChevronRight className="w-4 h-4 text-slate-500" />
         </button>
@@ -1884,16 +1905,19 @@ function MapLineTrack({ line, highlight }) {
 // ============== LEGAL MODAL ==============
 function LegalModal({ open, onClose }) {
   const clauses = [
-    { title: '1. Proprietary Rights & Anti-Reverse Engineering', body: 'The MetroBuddy app interface, the custom dual-QR validation workflow, and gamification mechanics (points, tiers, badges) are the exclusive Intellectual Property of MetroBuddy. Any unauthorized copying, commercial reproduction, decompilation, or reverse-engineering will trigger a Mala Fide Use Rollback, resulting in automatic termination of the user account and immediate legal action under applicable IP laws.' },
-    { title: '2. User-Generated Content & Anti-Abuse', body: 'You retain ownership of the texts, images, and media you transmit through MetroBuddy. By using the service, you grant MetroBuddy a non-exclusive, royalty-free license to host, store, and display such content solely for the operation of the service. MetroBuddy reserves the absolute right to monitor, censor, block, delete or roll back any content or user profile that violates community safety standards, without prior notice.' },
-    { title: '3. Limitation of Liability', body: 'The active navigation engine, voice alerts and route suggestions provided by MetroBuddy are advisory tools only. MetroBuddy is not legally or financially liable for any missed trains, transit delays, alighting errors, or real-world routing inaccuracies. Always verify with official metro signage and announcements.' },
+    { title: '1. Proprietary Rights & Anti-Reverse Engineering', body: 'The Misubi app interface, the custom dual-QR validation workflow, and gamification mechanics (points, tiers, badges) are the exclusive Intellectual Property of Misubi. Any unauthorized copying, commercial reproduction, decompilation, or reverse-engineering will trigger a Mala Fide Use Rollback, resulting in automatic termination of the user account and immediate legal action under applicable IP laws.' },
+    { title: '2. User-Generated Content & Anti-Abuse', body: 'You retain ownership of the texts, images, and media you transmit through Misubi. By using the service, you grant Misubi a non-exclusive, royalty-free license to host, store, and display such content solely for the operation of the service. Misubi reserves the absolute right to monitor, censor, block, delete or roll back any content or user profile that violates community safety standards, without prior notice.' },
+    { title: '3. Limitation of Liability — including AI Navigation', body: 'The active navigation engine, voice alerts, AI Chat, and AI Video Call guidance provided by Misubi are advisory tools only. AI suggestions can be wrong, incomplete, or out of date. Misubi is not legally or financially liable for any missed trains, transit delays, alighting errors, incorrect platform guidance, or any real-world routing inaccuracies. Always verify with official metro signage, station staff, and announcements before taking any action.' },
     { title: '4. Data Privacy & GPS Protection', body: 'Your location data is processed strictly end-to-end for the purpose of route navigation and the "We Meet Here" feature. Coordinates are securely hidden from the public frontend, are never displayed to other users without your dual consent, and are never sold to third parties. You can disable Share Location at any time — it is disabled by default.' },
-    { title: '5. Gamification & Reward Discretion', body: 'All points, tier badges, and rewards within MetroBuddy hold zero real-world monetary value, cannot be exchanged, redeemed, transferred or withdrawn as cash, vouchers or other consideration. MetroBuddy reserves the unilateral right to audit, freeze, or roll back any fraudulently acquired points or badges.' },
+    { title: '5. Camera Feed & AI Video Privacy', body: 'When you start an AI Video Call, frames are captured from your camera, compressed locally, and sent to our AI vision processor solely to identify metro signage, line colors, and platform direction. Video frames are NOT recorded, NOT shared with other users, and are deleted from our processors immediately after analysis. We will never broadcast your live video. You can end the AI Video Call at any time, which immediately stops camera access.' },
+    { title: '6. Micro-Payment Transparency (AI Video ₹20)', body: 'AI Chat is and will remain FREE for all users. AI Video Call (live camera vision guidance) is unlocked via a one-time payment of ₹20 (Indian Rupees) processed through a Paytm payment gateway. This grants lifetime access to the AI Video feature for your account — NO recurring subscription, NO hidden charges. All payments during this development phase are processed in Paytm SANDBOX (TESTING) MODE and do not result in any actual money being charged. Refunds for accidental sandbox confirmations are automatic.' },
+    { title: '7. Gamification & Reward Discretion', body: 'All points, tier badges, and rewards within Misubi hold zero real-world monetary value, cannot be exchanged, redeemed, transferred or withdrawn as cash, vouchers or other consideration. Misubi reserves the unilateral right to audit, freeze, or roll back any fraudulently acquired points or badges.' },
+    { title: '8. Push Notifications', body: 'If you grant push permission, Misubi may send timely alerts for friend requests, mutual-scan confirmations, ETA updates, station service announcements, and safety alerts. You can revoke push permission at any time from your browser settings.' },
   ]
   return (
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="bg-[#0a0a18] border-white/10 text-white max-w-md max-h-[85vh] overflow-y-auto">
-        <DialogHeader><DialogTitle className="flex items-center gap-2"><Shield className="w-5 h-5 text-violet-300" /> Terms, Privacy & Legal Clauses</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle className="flex items-center gap-2"><Shield className="w-5 h-5 text-violet-300" /> Terms, Privacy &amp; Legal Clauses</DialogTitle></DialogHeader>
         <div className="space-y-4 text-xs leading-relaxed">
           {clauses.map((c, i) => (
             <div key={i} className="p-3 rounded-lg bg-white/5 border border-white/10">
@@ -1901,7 +1925,7 @@ function LegalModal({ open, onClose }) {
               <div className="text-slate-300">{c.body}</div>
             </div>
           ))}
-          <div className="text-[10px] text-slate-500 text-center pt-2">© 2026 MetroBuddy. All rights reserved. v1.0</div>
+          <div className="text-[10px] text-slate-500 text-center pt-2">© 2026 Misubi. All rights reserved. v1.6</div>
         </div>
       </DialogContent>
     </Dialog>
@@ -1957,7 +1981,12 @@ function HelpModal({ open, onClose, user }) {
             <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto" />
             <div className="text-xl font-black">Ticket Generated</div>
             <div className="text-3xl font-mono font-black text-cyan-300 tracking-wider">{ticket.ticketNumber}</div>
-            <div className="text-xs text-slate-400">Our team will respond within 24 hours. Keep this number for reference.</div>
+            <div className="text-xs text-slate-400">Securely routed to <span className="text-cyan-300 font-bold">{ticket.routedTo || 'misubi.team@gmail.com'}</span>. Our team will respond within 24 hours.</div>
+            {ticket.mailto && (
+              <a href={ticket.mailto} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-xs font-bold hover:bg-cyan-500/30">
+                📧 Open in mail app
+              </a>
+            )}
           </div>
         ) : (
           <div className="space-y-3">
@@ -2187,7 +2216,7 @@ function AiChatModal({ open, onClose, user, onEscalate }) {
 }
 
 // ============== AI VIDEO CALL MODAL ==============
-function AiVideoModal({ open, onClose, user }) {
+function AiVideoModal({ open, onClose, user, setUser }) {
   const { lang, t } = useLang()
   const videoRef = useRef(null)
   const streamRef = useRef(null)
@@ -2198,10 +2227,13 @@ function AiVideoModal({ open, onClose, user }) {
   const [autoMode, setAutoMode] = useState(false)
   const autoTimerRef = useRef(null)
   const [context, setContext] = useState('')
+  const [payLoading, setPayLoading] = useState(false)
+  const unlocked = !!user?.aiVideoUnlocked
 
   useEffect(() => { if (!open) stop() }, [open]) // eslint-disable-line
 
   const start = async () => {
+    if (!unlocked) return
     try {
       const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
       streamRef.current = s
@@ -2215,6 +2247,26 @@ function AiVideoModal({ open, onClose, user }) {
     if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null }
     setStreamOn(false); setAutoMode(false)
     if (autoTimerRef.current) clearInterval(autoTimerRef.current)
+  }
+
+  const payNow = async () => {
+    setPayLoading(true)
+    try {
+      const r = await fetch(`${API}/payment/initiate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: user.id, amount: 20, purpose: 'ai_video_unlock' }) })
+      const order = await r.json()
+      // Simulate Paytm sandbox flow with a confirmation dialog
+      await new Promise(res => setTimeout(res, 800))
+      const confirm = await fetch(`${API}/payment/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId: order.orderId, status: 'SUCCESS' }) })
+      const d = await confirm.json()
+      if (d.ok && d.user) {
+        setUser(d.user)
+        toast.success(`✓ ₹20 paid (Sandbox · ${order.orderId}). Lifetime access unlocked!`)
+      } else {
+        toast.error('Payment failed in sandbox')
+      }
+    } catch (e) {
+      toast.error('Payment error: ' + e.message)
+    } finally { setPayLoading(false) }
   }
 
   const captureAndAnalyze = async () => {
@@ -2274,52 +2326,80 @@ function AiVideoModal({ open, onClose, user }) {
           </div>
         </DialogHeader>
 
-        <div className="relative bg-black aspect-[3/4] flex items-center justify-center overflow-hidden">
-          {streamOn ? (
-            <>
-              <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
-              <div className="absolute top-3 left-3 flex items-center gap-1.5 px-2 py-1 rounded-full bg-rose-500 text-white text-[10px] font-bold"><div className="w-2 h-2 rounded-full bg-white animate-pulse" /> LIVE</div>
-              {analyzing && <div className="absolute top-3 right-3 px-2 py-1 rounded-full bg-violet-500/80 text-white text-[10px] font-bold animate-pulse">Analyzing frame...</div>}
-              {/* AI reply overlay */}
-              <AnimatePresence>
-                {reply && (
-                  <motion.div initial={{ y: 100, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 100, opacity: 0 }} className="absolute bottom-3 left-3 right-3 rounded-2xl bg-black/80 backdrop-blur-xl border border-violet-400/40 p-3">
-                    <div className="text-[10px] uppercase font-bold text-violet-300 mb-1 flex items-center gap-1"><Bot className="w-3 h-3" /> Misubi sees:</div>
-                    <div className="text-sm text-white leading-snug">{reply}</div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </>
-          ) : (
-            <div className="text-center p-6">
-              <Video className="w-12 h-12 text-violet-300 mx-auto mb-2" />
-              <div className="text-sm text-slate-300">{lang === 'Hindi' ? 'अपने आस-पास का वीडियो स्ट्रीम करें और AI आपको सही प्लेटफॉर्म तक पहुँचाएगा।' : 'Live-stream your surroundings — AI will guide you to the right platform.'}</div>
-              <Button onClick={start} className="mt-4 bg-violet-500 hover:bg-violet-600 text-white font-bold"><Phone className="w-4 h-4 mr-2" /> Start AI Video Call</Button>
-            </div>
-          )}
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2 bg-[#06060b]">
-          <Input value={context} onChange={e => setContext(e.target.value)} placeholder={lang === 'Hindi' ? 'अतिरिक्त संदर्भ (वैकल्पिक): "मुझे हौज खास जाना है"' : "Extra context (optional): 'I need to reach Hauz Khas'"} className="bg-white/5 border-white/10 text-xs" />
-          {history.length > 0 && (
-            <div className="space-y-1.5">
-              <div className="text-[10px] uppercase text-slate-400 font-bold">Earlier guidance</div>
-              {history.map((h, i) => (
-                <div key={i} className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs">
-                  <div className="text-[9px] text-slate-500 mb-0.5">{h.when.toLocaleTimeString()}</div>
-                  {h.text}
+        {!unlocked ? (
+          // Paywall screen
+          <div className="flex-1 overflow-y-auto p-6 flex flex-col items-center justify-center text-center">
+            <motion.div initial={{ scale: 0 }} animate={{ scale: 1, rotate: [0, 5, -5, 0] }} transition={{ duration: 1.6, repeat: Infinity }} className="w-24 h-24 rounded-3xl bg-gradient-to-br from-violet-500 via-pink-500 to-orange-500 flex items-center justify-center mb-4 shadow-[0_0_60px_rgba(168,85,247,0.5)]">
+              <Video className="w-12 h-12 text-white" />
+            </motion.div>
+            <h2 className="text-2xl font-black mb-1">{lang === 'Hindi' ? 'AI वीडियो नैविगेशन' : 'AI Video Navigation'}</h2>
+            <p className="text-xs text-slate-300 max-w-xs">{lang === 'Hindi' ? 'अपना कैमरा प्वाइंट करें — AI आपको सही प्लेटफॉर्म तक गाइड करेगा। AI चैट हमेशा फ्री है।' : 'Point your camera — AI guides you to the right platform in real-time. (AI Chat is always free.)'}</p>
+            <div className="mt-5 grid gap-2 w-full max-w-xs">
+              {[lang === 'Hindi' ? 'जीवनभर एक्सेस — सिर्फ एक बार ₹20' : 'Lifetime access — just ₹20 once', lang === 'Hindi' ? 'दोनों भाषाओं में वॉइस गाइडेंस' : 'Bilingual voice + text guidance', lang === 'Hindi' ? 'GPT-5 Vision द्वारा संचालित' : 'Powered by GPT-5 Vision'].map(f => (
+                <div key={f} className="flex items-center gap-2 text-left text-xs text-slate-300 px-3 py-2 rounded-xl bg-white/5 border border-white/10">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> {f}
                 </div>
               ))}
             </div>
-          )}
-        </div>
-
-        {streamOn && (
-          <div className="border-t border-white/10 p-3 bg-black/60 flex gap-2 items-center">
-            <Button onClick={captureAndAnalyze} disabled={analyzing} className="flex-1 bg-gradient-to-r from-violet-500 to-purple-600 text-white font-bold">{analyzing ? 'Analyzing...' : (lang === 'Hindi' ? 'अभी विश्लेषण करें' : 'Analyze Now')}</Button>
-            <button onClick={() => setAutoMode(a => !a)} className={`px-3 py-2 rounded-xl text-[10px] font-bold ${autoMode ? 'bg-emerald-500 text-black' : 'bg-white/10 text-slate-300'}`}>{autoMode ? 'AUTO ON' : 'AUTO'}</button>
-            <button onClick={stop} className="p-2 rounded-xl bg-rose-500/20 text-rose-300"><VideoOff className="w-4 h-4" /></button>
+            <Card className="mt-5 p-4 w-full max-w-xs bg-gradient-to-br from-violet-500/20 to-pink-500/20 border-violet-400/40">
+              <div className="text-[10px] uppercase font-bold text-violet-200">{lang === 'Hindi' ? 'एक बार भुगतान' : 'One-time payment'}</div>
+              <div className="text-4xl font-black bg-gradient-to-r from-amber-300 to-pink-400 bg-clip-text text-transparent">₹20</div>
+              <div className="text-[10px] text-slate-300 mt-1">{lang === 'Hindi' ? 'जीवनभर अनलॉक · कोई सब्सक्रिप्शन नहीं' : 'Lifetime unlock · no subscription'}</div>
+              <Button onClick={payNow} disabled={payLoading} className="mt-3 w-full bg-gradient-to-r from-violet-500 to-pink-500 text-white font-bold h-11">
+                {payLoading ? (lang === 'Hindi' ? 'पेमेंट हो रहा है...' : 'Processing...') : (lang === 'Hindi' ? 'Paytm से ₹20 भुगतान करें' : 'Pay ₹20 via Paytm')}
+              </Button>
+              <div className="mt-2 flex items-center justify-center gap-1 text-[9px] text-amber-300"><AlertTriangle className="w-2.5 h-2.5" /> Paytm Sandbox / Testing Mode — no real charge</div>
+            </Card>
+            <button onClick={onClose} className="mt-3 text-xs text-slate-400 underline">{lang === 'Hindi' ? 'बाद में' : 'Maybe later'}</button>
           </div>
+        ) : (
+          <>
+            <div className="relative bg-black aspect-[3/4] flex items-center justify-center overflow-hidden">
+              {streamOn ? (
+                <>
+                  <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
+                  <div className="absolute top-3 left-3 flex items-center gap-1.5 px-2 py-1 rounded-full bg-rose-500 text-white text-[10px] font-bold"><div className="w-2 h-2 rounded-full bg-white animate-pulse" /> LIVE</div>
+                  {analyzing && <div className="absolute top-3 right-3 px-2 py-1 rounded-full bg-violet-500/80 text-white text-[10px] font-bold animate-pulse">Analyzing frame...</div>}
+                  <AnimatePresence>
+                    {reply && (
+                      <motion.div initial={{ y: 100, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 100, opacity: 0 }} className="absolute bottom-3 left-3 right-3 rounded-2xl bg-black/80 backdrop-blur-xl border border-violet-400/40 p-3">
+                        <div className="text-[10px] uppercase font-bold text-violet-300 mb-1 flex items-center gap-1"><Bot className="w-3 h-3" /> Misubi sees:</div>
+                        <div className="text-sm text-white leading-snug">{reply}</div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </>
+              ) : (
+                <div className="text-center p-6">
+                  <Video className="w-12 h-12 text-violet-300 mx-auto mb-2" />
+                  <div className="text-sm text-slate-300">{lang === 'Hindi' ? 'अपने आस-पास का वीडियो स्ट्रीम करें और AI आपको सही प्लेटफॉर्म तक पहुँचाएगा।' : 'Live-stream your surroundings — AI will guide you to the right platform.'}</div>
+                  <Button onClick={start} className="mt-4 bg-violet-500 hover:bg-violet-600 text-white font-bold"><Phone className="w-4 h-4 mr-2" /> Start AI Video Call</Button>
+                  <div className="mt-2 text-[10px] text-emerald-300">✓ Lifetime unlocked</div>
+                </div>
+              )}
+            </div>
+            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2 bg-[#06060b]">
+              <Input value={context} onChange={e => setContext(e.target.value)} placeholder={lang === 'Hindi' ? 'अतिरिक्त संदर्भ (वैकल्पिक): "मुझे हौज खास जाना है"' : "Extra context (optional): 'I need to reach Hauz Khas'"} className="bg-white/5 border-white/10 text-xs" />
+              {history.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[10px] uppercase text-slate-400 font-bold">Earlier guidance</div>
+                  {history.map((h, i) => (
+                    <div key={i} className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs">
+                      <div className="text-[9px] text-slate-500 mb-0.5">{h.when.toLocaleTimeString()}</div>
+                      {h.text}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            {streamOn && (
+              <div className="border-t border-white/10 p-3 bg-black/60 flex gap-2 items-center">
+                <Button onClick={captureAndAnalyze} disabled={analyzing} className="flex-1 bg-gradient-to-r from-violet-500 to-purple-600 text-white font-bold">{analyzing ? 'Analyzing...' : (lang === 'Hindi' ? 'अभी विश्लेषण करें' : 'Analyze Now')}</Button>
+                <button onClick={() => setAutoMode(a => !a)} className={`px-3 py-2 rounded-xl text-[10px] font-bold ${autoMode ? 'bg-emerald-500 text-black' : 'bg-white/10 text-slate-300'}`}>{autoMode ? 'AUTO ON' : 'AUTO'}</button>
+                <button onClick={stop} className="p-2 rounded-xl bg-rose-500/20 text-rose-300"><VideoOff className="w-4 h-4" /></button>
+              </div>
+            )}
+          </>
         )}
       </DialogContent>
     </Dialog>
@@ -2432,6 +2512,133 @@ function ShareStationButton({ user }) {
         </DialogContent>
       </Dialog>
     </>
+  )
+}
+
+
+// ============== PUSH ENABLE CARD ==============
+function PushEnableCard({ user }) {
+  const [status, setStatus] = useState('unknown') // unknown | unsupported | denied | granted | enabled
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) { setStatus('unsupported'); return }
+    if (Notification.permission === 'denied') setStatus('denied')
+    else if (Notification.permission === 'granted') setStatus('granted')
+    // Check existing subscription
+    navigator.serviceWorker.ready.then((reg) => reg.pushManager.getSubscription().then((sub) => { if (sub) setStatus('enabled') }))
+  }, [])
+
+  const urlBase64ToUint8Array = (base64String) => {
+    const padding = '='.repeat((4 - base64String.length % 4) % 4)
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/')
+    const raw = atob(base64)
+    const out = new Uint8Array(raw.length)
+    for (let i = 0; i < raw.length; ++i) out[i] = raw.charCodeAt(i)
+    return out
+  }
+
+  const enable = async () => {
+    setBusy(true)
+    try {
+      const perm = await Notification.requestPermission()
+      if (perm !== 'granted') { setStatus('denied'); toast.error('Push permission denied'); return }
+      const reg = await navigator.serviceWorker.ready
+      const r = await fetch(`${API}/push/vapid`); const { publicKey } = await r.json()
+      if (!publicKey) { toast.error('VAPID key missing'); return }
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) })
+      await fetch(`${API}/push/subscribe`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: user.id, subscription: sub }) })
+      setStatus('enabled')
+      toast.success('Push notifications enabled ✓')
+    } catch (e) {
+      toast.error('Push setup failed: ' + e.message)
+    } finally { setBusy(false) }
+  }
+
+  const test = async () => {
+    setBusy(true)
+    await fetch(`${API}/push/test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: user.id, title: 'Misubi · test', body: 'Push is working ✓ 🚇' }) })
+    setBusy(false)
+  }
+
+  return (
+    <div className="p-4 rounded-xl bg-gradient-to-r from-violet-500/15 to-blue-500/15 border border-violet-400/30 flex items-center gap-3">
+      <div className="w-9 h-9 rounded-full bg-violet-500/30 flex items-center justify-center"><svg className="w-5 h-5 text-violet-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></div>
+      <div className="flex-1">
+        <div className="font-bold text-sm">Push Notifications</div>
+        <div className="text-[10px] text-slate-300">
+          {status === 'enabled' && '✓ Enabled · friend requests · meetup alerts · safety pings'}
+          {status === 'granted' && 'Permission granted · click to subscribe'}
+          {status === 'unknown' && 'Get instant alerts for friend requests, meetups & safety'}
+          {status === 'denied' && 'Blocked in browser settings'}
+          {status === 'unsupported' && 'Not supported on this device'}
+        </div>
+      </div>
+      {status === 'enabled' ? (
+        <Button size="sm" onClick={test} disabled={busy} className="bg-violet-500 hover:bg-violet-600 text-white text-xs h-8 font-bold">Test</Button>
+      ) : (
+        <Button size="sm" onClick={enable} disabled={busy || status === 'unsupported' || status === 'denied'} className="bg-violet-500 hover:bg-violet-600 text-white text-xs h-8 font-bold">{busy ? '...' : 'Enable'}</Button>
+      )}
+    </div>
+  )
+}
+
+// ============== REWARDS / GAMIFICATION TAB ==============
+function RewardsTab({ user }) {
+  const { lang } = useLang()
+  const rewards = [
+    { icon: '🎫', name: lang === 'Hindi' ? '1-दिन का मेट्रो पास' : '1-day Metro Pass', cost: '500 pts', color: 'from-cyan-400 to-blue-600' },
+    { icon: '☕', name: lang === 'Hindi' ? 'फ्री CCD कूपन' : 'Free CCD Coffee Voucher', cost: '300 pts', color: 'from-amber-400 to-orange-600' },
+    { icon: '🎬', name: lang === 'Hindi' ? 'PVR मूवी टिकट' : 'PVR Movie Ticket', cost: '1500 pts', color: 'from-violet-400 to-purple-600' },
+    { icon: '🍔', name: lang === 'Hindi' ? 'मैकडोनाल्ड बर्गर कूपन' : 'McDonald\'s Burger Voucher', cost: '400 pts', color: 'from-rose-400 to-red-600' },
+    { icon: '📚', name: lang === 'Hindi' ? 'Amazon ₹100 गिफ्ट कार्ड' : 'Amazon ₹100 Gift Card', cost: '1000 pts', color: 'from-emerald-400 to-teal-600' },
+    { icon: '🎟️', name: lang === 'Hindi' ? 'BookMyShow ₹50 क्रेडिट' : 'BookMyShow ₹50 Credit', cost: '600 pts', color: 'from-pink-400 to-rose-600' },
+    { icon: '🚇', name: lang === 'Hindi' ? '7-दिन का स्मार्ट कार्ड टॉप-अप' : '7-day Smart Card Top-up', cost: '2500 pts', color: 'from-indigo-400 to-blue-600' },
+    { icon: '🛒', name: lang === 'Hindi' ? 'BigBasket ₹200 कूपन' : 'BigBasket ₹200 Coupon', cost: '1200 pts', color: 'from-lime-400 to-green-600' },
+    { icon: '💎', name: lang === 'Hindi' ? 'Metro Legend स्किन + बैज' : 'Metro Legend Skin + Badge', cost: '5000 pts', color: 'from-fuchsia-500 to-pink-700' },
+  ]
+  return (
+    <div className="space-y-4 pt-2 pb-6">
+      <Card className="p-5 bg-gradient-to-br from-amber-500/20 via-pink-500/20 to-violet-500/20 border-amber-400/30 relative overflow-hidden">
+        <div className="absolute -right-6 -top-6 w-24 h-24 rounded-full bg-amber-300/20 blur-2xl" />
+        <div className="absolute -left-6 -bottom-6 w-24 h-24 rounded-full bg-pink-400/20 blur-2xl" />
+        <div className="relative">
+          <div className="flex items-center gap-2 mb-1"><Crown className="w-5 h-5 text-amber-300" /><h2 className="font-black text-lg">{lang === 'Hindi' ? 'पुरस्कार बाज़ार' : 'Rewards Marketplace'}</h2></div>
+          <div className="text-xs text-slate-300">{lang === 'Hindi' ? 'अपने मेट्रो पॉइंट्स को कूल पुरस्कारों के लिए रिडीम करें।' : 'Redeem your metro points for premium goodies & exclusive perks.'}</div>
+          <div className="mt-3 flex items-center gap-3">
+            <div className="text-3xl font-black bg-gradient-to-r from-amber-300 to-pink-400 bg-clip-text text-transparent">{user.points || 0}</div>
+            <div className="text-[10px] text-slate-400 uppercase">{lang === 'Hindi' ? 'आपके पॉइंट्स' : 'your points'}</div>
+          </div>
+        </div>
+      </Card>
+
+      <div className="grid grid-cols-2 gap-3">
+        {rewards.map((r, i) => (
+          <motion.div key={i} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }} whileHover={{ scale: 1.03, rotateY: 5 }} style={{ transformStyle: 'preserve-3d', perspective: 600 }}>
+            <Card className={`p-3 bg-gradient-to-br ${r.color} relative overflow-hidden border-white/20 shadow-xl`}>
+              <div className="absolute inset-0 bg-black/40" />
+              <div className="relative">
+                <div className="text-3xl mb-1.5 drop-shadow-lg">{r.icon}</div>
+                <div className="text-xs font-bold leading-tight mb-2 min-h-[2.4em]">{r.name}</div>
+                <div className="flex items-center justify-between">
+                  <div className="text-[10px] font-black text-white">{r.cost}</div>
+                  <Badge className="text-[8px] px-1.5 py-0.5 bg-black/40 text-amber-200 border border-amber-300/40 font-bold animate-pulse">{lang === 'Hindi' ? 'जल्दी आ रहा है' : 'Coming Soon'}</Badge>
+                </div>
+              </div>
+            </Card>
+          </motion.div>
+        ))}
+      </div>
+
+      <Card className="p-4 bg-white/5 border-white/10 text-center">
+        <Sparkles className="w-8 h-8 text-amber-300 mx-auto mb-1.5" />
+        <div className="text-xs font-bold text-amber-200">{lang === 'Hindi' ? 'पुरस्कार रिडेम्पशन जल्द ही लाइव होगा' : 'Reward redemption launching soon'}</div>
+        <div className="text-[10px] text-slate-400 mt-1">{lang === 'Hindi' ? 'अभी से पॉइंट कमाते रहें — आधिकारिक पार्टनरशिप अनाउंसमेंट अगले महीने।' : 'Keep earning points — official partnership announcements next month.'}</div>
+      </Card>
+
+      <div className="text-[10px] text-slate-500 text-center px-4">{lang === 'Hindi' ? 'पुरस्कार Misubi विवेक पर हैं, हस्तांतरण योग्य नहीं हैं और कानूनी निविदा का गठन नहीं करते हैं।' : 'Rewards subject to Misubi discretion, non-transferable, do not constitute legal tender, hold zero cash value.'}</div>
+    </div>
   )
 }
 

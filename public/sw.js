@@ -25,6 +25,31 @@ self.addEventListener('activate', (e) => {
   })());
 });
 
+self.addEventListener('push', (event) => {
+  try {
+    const data = event.data ? event.data.json() : { title: 'Misubi', body: 'New activity' };
+    const title = data.title || 'Misubi';
+    const opts = {
+      body: data.body || '',
+      icon: data.icon || '/misubi-logo.png',
+      badge: '/misubi-logo.png',
+      data: data.data || {},
+      vibrate: [80, 40, 80],
+    };
+    event.waitUntil(self.registration.showNotification(title, opts));
+  } catch (e) {
+    event.waitUntil(self.registration.showNotification('Misubi', { body: 'New activity' }));
+  }
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
+    for (const c of cs) { if ('focus' in c) return c.focus(); }
+    if (clients.openWindow) return clients.openWindow('/');
+  }));
+});
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;

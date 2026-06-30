@@ -361,6 +361,62 @@ backend:
       - working: true
         agent: "testing"
         comment: "✅ ALL TESTS PASSED. Backward compatibility: dual-scan without GPS still works (first scan mutual=false, second scan mutual=true, +20 points awarded, meetupBuddies arrays updated). GPS within 50m: both users get +20 points, distanceM=44m reported, mutual=true. GPS >50m apart: returns {mutual:false, gpsFailed:true, distanceM:148, message:'You are 148m apart. Get within 50m of {buddy} and rescan.'}. No points awarded when GPS check fails."
+  - task: "PWA Push Notifications (VAPID, subscribe, test)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Phase 6: GET /api/push/vapid returns VAPID public key. POST /api/push/subscribe stores subscription and sends welcome push. POST /api/push/test sends test notification to user's subscriptions."
+      - working: true
+        agent: "testing"
+        comment: "✅ ALL TESTS PASSED. GET /api/push/vapid returns 200 with publicKey starting with 'BEE6S' (valid VAPID key). POST /api/push/subscribe with fake FCM endpoint returns 200 {ok:true} (welcome push fails silently as expected with fake endpoint). POST /api/push/test returns 200 {sent:0, failed:1} (failed=1 expected since test subscription uses fake endpoint). CORS headers present."
+  - task: "Real-time chat SSE stream"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Phase 6: GET /api/chat/stream?station= returns Server-Sent-Events stream for real-time chat updates. Emits 'event: ready' on connection, then 'event: messages' with new messages every 1.5s."
+      - working: true
+        agent: "testing"
+        comment: "✅ ALL TESTS PASSED. GET /api/chat/stream (global) returns 200 with Content-Type: text/event-stream. First chunk contains 'event: ready' as expected. GET /api/chat/stream?station=50 (station-scoped) returns 200 with text/event-stream. SSE format correct. Stream stays open and emits events every 1.5s."
+  - task: "Paytm Sandbox Payment (initiate, confirm, status)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Phase 6: POST /api/payment/initiate creates sandbox order with orderId starting with 'MSB'. POST /api/payment/confirm marks order SUCCESS and unlocks user.aiVideoUnlocked if purpose='ai_video_unlock'. GET /api/payment/status returns order doc."
+      - working: true
+        agent: "testing"
+        comment: "✅ ALL TESTS PASSED. POST /api/payment/initiate returns 200 with orderId starting with 'MSB', amount:20, currency:'INR', provider:'paytm_sandbox', checkoutUrl:'/sandbox/paytm?order=...', message includes 'Sandbox'. POST /api/payment/confirm with valid orderId returns 200 {ok:true, status:'SUCCESS', user:{aiVideoUnlocked:true, aiVideoUnlockedAt:...}}. GET /api/users/{userId} confirms aiVideoUnlocked=true. GET /api/payment/status?orderId=... returns 200 with order doc showing status:'SUCCESS'. POST /api/payment/confirm with invalid orderId returns 404. CORS headers present."
+  - task: "Support ticket email routing (updated)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Phase 6: POST /api/support/ticket now includes routedTo field (from SUPPORT_EMAIL env = 'misubi.team@gmail.com') and mailto field with prefilled email URL for instant client-side email composition."
+      - working: true
+        agent: "testing"
+        comment: "✅ ALL TESTS PASSED. POST /api/support/ticket returns 200 with ticketNumber starting with 'MB-', routedTo:'misubi.team@gmail.com', and mailto field starting with 'mailto:misubi.team@gmail.com?subject=Misubi%20Grievance' containing encoded ticket details. All fields present and correctly formatted. CORS headers present."
 
 frontend:
   - task: "Onboarding gateway with mandatory T&C"
@@ -480,7 +536,7 @@ frontend:
 metadata:
   created_by: "main_agent"
   version: "1.0"
-  test_sequence: 4
+  test_sequence: 5
   run_ui: true
 
 test_plan:
@@ -496,6 +552,8 @@ agent_communication:
     message: "Major update for option D: 1) Added auth endpoints - POST /api/auth/signup {realName,email,password}, POST /api/auth/login {nickname,password}, POST /api/auth/google {session_id} (calls https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data with X-Session-ID), POST /api/auth/forgot {email} (placeholder). 2) Added PUT /api/users/{id} to update realName/nickname/avatar/photo. 3) Chat messages now scoped by optional 'station' field - GET /api/chat/messages?station=X returns station-specific chatroom, no station = global. POST /api/chat/messages now accepts station and photo. 4) Fixed routing engine: findThreeRoutes now guarantees unique 'kind' values across the 3 returned routes (was producing duplicate keys when fallbacks overlapped). Please retest: signup → returns user with id+email+buddyCode; login w/ same nickname+password works; auth/google with fake session_id returns 401; PUT /api/users/{id} updates fields; chat station scoping works (post to station=X, GET ?station=X shows only those; GET without station shows only global). All existing endpoints should remain working."
   - agent: "main"
     message: "Phase 5 update — added AI + SOS + Live ETA endpoints powered by Emergent LLM key. NEW: 1) POST /api/ai/chat {sessionId, message, language} → returns {reply, escalate} using gpt-5 via https://integrations.emergentagent.com/llm/openai/v1/chat/completions. Conversation memory stored in ai_sessions collection keyed by sessionId. If GPT cannot resolve a complex question, it appends [ESCALATE_TO_COMMUNITY] which is parsed into escalate=true. Hindi mode honored via language param. 2) POST /api/ai/vision {imageBase64, prompt, language, context} → analyzes the live camera frame and returns {reply} with platform/line/direction guidance. 3) POST /api/meetup/verify now ALSO accepts {lat, lon} and uses Haversine to enforce ≤50m proximity — returns {mutual:false, gpsFailed:true, distanceM} if too far. 4) NEW POST /api/meetup/position {userId, stationId, lat, lon} broadcasts the user's current station; GET /api/meetup/eta?a=&b= returns {available, totalStops, interchanges, etaMin} between any two users' currently-shared stations. 5) NEW POST /api/sos {userId, targetId?, reason, context, action} files a safety ticket SOS-XXX (auto-blocks targetId if action='block'). Please test all 5 new endpoints; the AI ones must actually call GPT-5 (key in process.env.EMERGENT_LLM_KEY). For /api/ai/vision, pass a tiny test base64 of any small JPEG."
+  - agent: "main"
+    message: "Phase 6 update. NEW endpoints to test (existing ones unchanged): 1) GET /api/push/vapid → returns {publicKey: '...'} (VAPID public key from env). 2) POST /api/push/subscribe {userId, subscription} → stores subscription in push_subs collection, sends welcome push (may fail silently if push endpoint is sandbox - that's OK). 3) POST /api/push/test {userId, title, body} → returns {sent, failed} counts. 4) GET /api/chat/stream?station= → SSE Server-Sent-Events stream emitting 'messages' events; this is long-lived so just verify it responds with text/event-stream content-type and the 'event: ready' initial message. 5) POST /api/payment/initiate {userId, amount, purpose} → returns {orderId starts with MSB, amount, provider:'paytm_sandbox', checkoutUrl, message}. 6) POST /api/payment/confirm {orderId, status} → marks order SUCCESS, sets user.aiVideoUnlocked=true if purpose was ai_video_unlock; returns {ok:true, status, user}. 7) GET /api/payment/status?orderId= → returns order doc. 8) Updated POST /api/support/ticket → now includes routedTo field set to 'misubi.team@gmail.com' (from SUPPORT_EMAIL env) and mailto field with prefilled email URL. All Phase 4/5 endpoints (auth, profile update, chat scoping, meetup, AI, SOS, ETA) MUST remain working - do not retest them, just don't break them."
   - agent: "testing"
     message: "✅ COMPREHENSIVE BACKEND TESTING COMPLETE - ALL 46 TESTS PASSED! Tested all endpoints: user registration (uuid, buddyCode, tier system), points/tier promotions (all 5 tiers verified), community chat (messages, voting with self-vote block, toggle, resolve), friend system (request/accept/mutual friends), private messaging (bidirectional, sorted), meetup dual-scan (mutual detection, +20 points, auto-friend), leaderboard (sorted desc), support tickets (MB- prefix), and CORS headers. Zero failures. Backend is production-ready."
   - agent: "testing"
@@ -504,3 +562,5 @@ agent_communication:
     message: "✅ FULL E2E UI TESTING COMPLETE - ALL 11 FLOWS PASSED! Tested on mobile viewport (420x900) at https://36d30b97-1c25-4915-ac32-08ab06782eb2.preview.emergentagant.com/. CRITICAL CONSOLE ERROR CHECKS: (1) ✅ NO duplicate key warnings (especially 'longest') - tested all 3 route tabs multiple times. (2) ✅ NO nested <button> in <button> hydration errors. (3) ✅ NO React hydration mismatches. MINOR ISSUES: 12 warnings about 'Missing Description or aria-describedby for DialogContent' (accessibility - not blocking). 1 expected 400 error when verifying fake buddy code 'FAKE12'. ALL FLOWS WORKING: Splash+Auth, Sign Up with T&C, ProfileSetup, Routes with 3 variants, Active Journey with pause/resume, Community Chat (global+station-scoped), 3-dot menu (Report/Block SEPARATE), Friends+We Meet Here, Profile+Edit, Leaderboard with 5 tiers, Help&Support ticket creation, Legal/Terms 5 clauses, Logout with localStorage clear. ZERO MAJOR ISSUES. UI is production-ready."
   - agent: "testing"
     message: "✅ PHASE 5 NEW ENDPOINTS TESTING COMPLETE - ALL 6 ENDPOINTS PASSED! Tested ONLY the new endpoints as requested. (1) AI Chat (GPT-5): English/Hindi queries working, conversation memory working, missing fields→400, responses 8-30s. (2) AI Vision (GPT-5): FIXED critical issue where max_completion_tokens=250 was too low (all tokens consumed by reasoning, leaving 0 for output). Increased to 1000. Now returns appropriate replies for test images, handles data URL prefix, missing imageBase64→400, responses 4-8s. (3) SOS: Creates SOS-XXX tickets, blocking feature verified (targetId added to blocked array), CORS present. (4) Meetup Position: UPSERT working, missing userId→400, CORS present. (5) Meetup ETA: Returns available=false without positions, calculates correct ETA with positions (32min, 11 stops, 1 interchange for station 1→50), handles same station case. (6) Meetup Verify GPS (regression): Backward compatible (works without GPS), GPS within 50m awards +20 points, GPS >50m returns gpsFailed=true with distance. ZERO MAJOR ISSUES. All new endpoints production-ready."
+  - agent: "testing"
+    message: "✅ PHASE 6 NEW ENDPOINTS TESTING COMPLETE - ALL 4 FEATURE AREAS PASSED! Tested ONLY the new Phase 6 endpoints as requested. (1) PWA Push: GET /api/push/vapid returns valid VAPID publicKey starting with 'BEE6S'. POST /api/push/subscribe stores subscription and returns {ok:true} (welcome push fails silently with fake endpoint as expected). POST /api/push/test returns {sent:0, failed:1} (expected behavior with fake FCM endpoint). (2) Real-time Chat SSE: GET /api/chat/stream returns 200 with Content-Type: text/event-stream, first chunk contains 'event: ready'. GET /api/chat/stream?station=50 works correctly for station-scoped streams. (3) Paytm Sandbox Payment: POST /api/payment/initiate returns orderId starting with 'MSB', amount:20, currency:'INR', provider:'paytm_sandbox', checkoutUrl, message includes 'Sandbox'. POST /api/payment/confirm successfully unlocks user.aiVideoUnlocked=true with aiVideoUnlockedAt timestamp. GET /api/users/{userId} confirms unlock persisted. GET /api/payment/status returns order doc with status:'SUCCESS'. Invalid orderId returns 404. (4) Support Ticket Email Routing: POST /api/support/ticket now includes routedTo:'misubi.team@gmail.com' and mailto field with prefilled email URL starting with 'mailto:misubi.team@gmail.com?subject=Misubi%20Grievance'. SYSTEM CHECK: GET /api/metro/stations returns 262 stations (previously-passing endpoints still working). ZERO MAJOR ISSUES. All Phase 6 endpoints production-ready."

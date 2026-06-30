@@ -1,10 +1,17 @@
 import { NextResponse } from 'next/server'
 import { MongoClient } from 'mongodb'
 import { v4 as uuidv4 } from 'uuid'
+import webpush from 'web-push'
 import { listStations, findThreeRoutes, findRoute, listLines } from '@/lib/metro'
 
 const MONGO_URL = process.env.MONGO_URL
 const DB_NAME = process.env.DB_NAME || 'metrobuddy'
+
+if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+  try {
+    webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:misubi.team@gmail.com', process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY)
+  } catch (_) { /* invalid keys */ }
+}
 
 let cached = global._mongo
 if (!cached) cached = global._mongo = { client: null, db: null }
@@ -379,18 +386,35 @@ async function handle(req, ctx) {
 
     if (path === '/support/ticket' && method === 'POST') {
       const body = await readJson(req)
+      const user = body.userId ? await db.collection('users').findOne({ id: body.userId }) : null
       const t = {
         id: uuidv4(),
         ticketNumber: 'MB-' + Date.now().toString(36).toUpperCase(),
         userId: body.userId,
+        userEmail: user?.email || null,
+        userNickname: user?.nickname || null,
         category: body.category,
         description: body.description,
         screenshot: body.screenshot || null,
         status: 'open',
+        routedTo: process.env.SUPPORT_EMAIL || 'misubi.team@gmail.com',
         createdAt: new Date().toISOString(),
       }
       await db.collection('tickets').insertOne(t)
-      return cors(NextResponse.json(t))
+      // Build a mailto fallback URL the client can open instantly (also useful while server SMTP is configured)
+      const subject = `Misubi Grievance · ${t.ticketNumber} · ${body.category}`
+      const lines = [
+        `Ticket #: ${t.ticketNumber}`,
+        `Category: ${body.category}`,
+        `User: ${user?.nickname || 'anonymous'} (${user?.email || 'no-email'})`,
+        `User ID: ${body.userId || 'n/a'}`,
+        `Filed at: ${t.createdAt}`,
+        '',
+        '--- Description ---',
+        body.description || '(none)',
+      ]
+      const mailto = `mailto:${t.routedTo}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join('\n'))}`
+      return cors(NextResponse.json({ ...t, mailto }))
     }
 
     // ===== SOS / Safety =====
@@ -520,6 +544,116 @@ async function handle(req, ctx) {
       } catch (e) {
         return cors(NextResponse.json({ error: 'Vision error', detail: e.message }, { status: 500 }))
       }
+    }
+
+    // ===== Push Notifications =====
+    if (path === '/push/vapid' && method === 'GET') {
+      return cors(NextResponse.json({ publicKey: process.env.VAPID_PUBLIC_KEY || null }))
+    }
+    if (path === '/push/subscribe' && method === 'POST') {
+      const { userId, subscription } = await readJson(req)
+      if (!userId || !subscription) return cors(NextResponse.json({ error: 'missing' }, { status: 400 }))
+      await db.collection('push_subs').updateOne({ userId, endpoint: subscription.endpoint }, { $set: { userId, subscription, createdAt: new Date().toISOString() } }, { upsert: true })
+      // Send a welcome push
+      try {
+        await webpush.sendNotification(subscription, JSON.stringify({ title: 'Misubi · Push enabled ✓', body: 'You\'ll get instant alerts for friend requests, meetups & station news.', icon: '/misubi-logo.png' }))
+      } catch (_) { /* ignore */ }
+      return cors(NextResponse.json({ ok: true }))
+    }
+    if (path === '/push/test' && method === 'POST') {
+      const { userId, title, body } = await readJson(req)
+      const subs = await db.collection('push_subs').find({ userId }).toArray()
+      let sent = 0, failed = 0
+      for (const s of subs) {
+        try { await webpush.sendNotification(s.subscription, JSON.stringify({ title: title || 'Misubi test', body: body || 'Hello from Misubi 🚇', icon: '/misubi-logo.png' })); sent++ }
+        catch (_) { failed++ }
+      }
+      return cors(NextResponse.json({ sent, failed }))
+    }
+    if (path === '/push/broadcast' && method === 'POST') {
+      const { targetUserId, title, body, data } = await readJson(req)
+      if (!targetUserId) return cors(NextResponse.json({ error: 'targetUserId required' }, { status: 400 }))
+      const subs = await db.collection('push_subs').find({ userId: targetUserId }).toArray()
+      let sent = 0
+      for (const s of subs) {
+        try { await webpush.sendNotification(s.subscription, JSON.stringify({ title, body, icon: '/misubi-logo.png', data })); sent++ }
+        catch (_) { /* ignore */ }
+      }
+      return cors(NextResponse.json({ sent }))
+    }
+
+    // ===== Real-time chat stream (SSE) =====
+    if (path === '/chat/stream' && method === 'GET') {
+      const url = new URL(req.url)
+      const station = url.searchParams.get('station') || null
+      const encoder = new TextEncoder()
+      const stream = new ReadableStream({
+        async start(controller) {
+          let lastTime = new Date(Date.now() - 5000)
+          controller.enqueue(encoder.encode(`event: ready\ndata: ok\n\n`))
+          const tick = async () => {
+            try {
+              const filter = station ? { station, createdAt: { $gt: lastTime.toISOString() } } : { $and: [{ $or: [{ station: null }, { station: { $exists: false } }] }, { createdAt: { $gt: lastTime.toISOString() } }] }
+              const fresh = await db.collection('messages').find(filter, { projection: { _id: 0 } }).sort({ createdAt: 1 }).limit(20).toArray()
+              if (fresh.length) {
+                lastTime = new Date(fresh[fresh.length - 1].createdAt)
+                controller.enqueue(encoder.encode(`event: messages\ndata: ${JSON.stringify(fresh)}\n\n`))
+              } else {
+                controller.enqueue(encoder.encode(`: ping\n\n`))
+              }
+            } catch (e) { /* ignore */ }
+          }
+          const interval = setInterval(tick, 1500)
+          req.signal.addEventListener('abort', () => { clearInterval(interval); try { controller.close() } catch (_) { /* ignore */ } })
+        }
+      })
+      return new Response(stream, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'Connection': 'keep-alive', 'Access-Control-Allow-Origin': '*' } })
+    }
+
+    // ===== Paytm Sandbox Mock Payment for Video unlock =====
+    if (path === '/payment/initiate' && method === 'POST') {
+      const { userId, amount, purpose } = await readJson(req)
+      if (!userId || !amount) return cors(NextResponse.json({ error: 'missing' }, { status: 400 }))
+      const order = {
+        id: uuidv4(),
+        orderId: 'MSB' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase(),
+        userId,
+        amount,
+        currency: 'INR',
+        purpose: purpose || 'ai_video_unlock',
+        provider: 'paytm_sandbox',
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+      }
+      await db.collection('payments').insertOne(order)
+      // Sandbox: return checkout payload
+      return cors(NextResponse.json({
+        orderId: order.orderId,
+        amount: order.amount,
+        currency: 'INR',
+        provider: 'paytm_sandbox',
+        checkoutUrl: `/sandbox/paytm?order=${order.orderId}`,
+        message: 'Sandbox order created — testing mode only, no real charge.',
+      }))
+    }
+    if (path === '/payment/confirm' && method === 'POST') {
+      const { orderId, status } = await readJson(req)
+      const order = await db.collection('payments').findOne({ orderId })
+      if (!order) return cors(NextResponse.json({ error: 'order not found' }, { status: 404 }))
+      const newStatus = status || 'SUCCESS'
+      await db.collection('payments').updateOne({ orderId }, { $set: { status: newStatus, settledAt: new Date().toISOString() } })
+      if (newStatus === 'SUCCESS') {
+        const unlock = order.purpose === 'ai_video_unlock' ? { aiVideoUnlocked: true, aiVideoUnlockedAt: new Date().toISOString() } : {}
+        await db.collection('users').updateOne({ id: order.userId }, { $set: unlock })
+      }
+      const u = await db.collection('users').findOne({ id: order.userId }, { projection: { _id: 0 } })
+      return cors(NextResponse.json({ ok: true, status: newStatus, user: u }))
+    }
+    if (path === '/payment/status' && method === 'GET') {
+      const url = new URL(req.url)
+      const orderId = url.searchParams.get('orderId')
+      const order = await db.collection('payments').findOne({ orderId }, { projection: { _id: 0 } })
+      return cors(NextResponse.json(order || { error: 'not found' }))
     }
 
     if (path === '/' || path === '') {
