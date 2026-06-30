@@ -611,11 +611,11 @@ function RoutesTab({ user, flashPoints, refreshUser }) {
         <>
           {/* Route variant tabs */}
           <div className="grid grid-cols-3 gap-2">
-            {routes.map(r => {
+            {routes.map((r, idx) => {
               const labels = { shortest: 'Shortest', least: 'Least Changes', longest: 'Longest' }
               const active = routeKind === r.kind
               return (
-                <button key={r.kind} onClick={() => setRouteKind(r.kind)} className={`px-2 py-2 rounded-xl text-xs font-bold transition-all ${active ? 'bg-gradient-to-r from-blue-500 via-pink-500 to-orange-500 text-white' : 'bg-white/5 text-slate-300 border border-white/10'}`}>
+                <button key={`route-${idx}-${r.kind}`} onClick={() => setRouteKind(r.kind)} className={`px-2 py-2 rounded-xl text-xs font-bold transition-all ${active ? 'bg-gradient-to-r from-blue-500 via-pink-500 to-orange-500 text-white' : 'bg-white/5 text-slate-300 border border-white/10'}`}>
                   <div>{labels[r.kind]}</div>
                   <div className="text-[10px] opacity-80 font-normal">{r.timeMin}m · {r.interchanges} chg</div>
                 </button>
@@ -1008,12 +1008,12 @@ function ChatTab({ user, flashPoints, refreshUser }) {
     <div className="pb-32">
       {/* Station search header */}
       <div className="pt-2 pb-3 sticky top-[60px] z-20 bg-[#06060b]/95 backdrop-blur -mx-4 px-4 border-b border-white/10">
-        <button onClick={() => setStationPickerOpen(true)} className="w-full flex items-center gap-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2.5">
+        <div role="button" tabIndex={0} onClick={() => setStationPickerOpen(true)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setStationPickerOpen(true) }} className="w-full flex items-center gap-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 cursor-pointer hover:bg-white/10">
           {station ? (
             <>
               <Train className="w-4 h-4 text-cyan-300" />
               <span className="text-sm font-bold flex-1 text-left">{station.name}</span>
-              <button onClick={(e) => { e.stopPropagation(); setStation(null) }} className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300">leave room</button>
+              <span onClick={(e) => { e.stopPropagation(); setStation(null) }} className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 cursor-pointer hover:bg-rose-500/30">leave room</span>
             </>
           ) : (
             <>
@@ -1022,7 +1022,7 @@ function ChatTab({ user, flashPoints, refreshUser }) {
               <ChevronRight className="w-4 h-4 text-slate-500" />
             </>
           )}
-        </button>
+        </div>
       </div>
 
       <div className="flex items-center justify-between mb-3 pt-3">
@@ -1379,7 +1379,7 @@ function ProfileTab({ user, setUser, onLogout, openLegal, openHelp, openMeetup }
   const progress = nextTier ? Math.min(100, ((user.points - t.min) / (nextTier.min - t.min)) * 100) : 100
 
   useEffect(() => {
-    QRCode.toDataURL(`metrobuddy:${user.buddyCode}`, { width: 240, margin: 1, color: { dark: '#00e5ff', light: '#06060b' } }).then(setQrUrl)
+    QRCode.toDataURL(`misubi:${user.buddyCode}`, { width: 240, margin: 1, color: { dark: '#00e5ff', light: '#06060b' } }).then(setQrUrl)
   }, [user.buddyCode])
 
   return (
@@ -1529,62 +1529,171 @@ function MeetupModal({ open, onClose, user, flashPoints, refreshUser }) {
   const [code, setCode] = useState('')
   const [result, setResult] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [scannerOn, setScannerOn] = useState(false)
+  const [coords, setCoords] = useState(null)
+  const [gpsError, setGpsError] = useState(null)
+  const [gpsFetching, setGpsFetching] = useState(false)
+  const scannerRef = useRef(null)
+  const containerId = 'misubi-qr-reader'
 
   useEffect(() => {
-    if (open && user?.buddyCode) QRCode.toDataURL(`metrobuddy:${user.buddyCode}`, { width: 280, margin: 1, color: { dark: '#00e5ff', light: '#06060b' } }).then(setQrUrl)
+    if (open && user?.buddyCode) {
+      QRCode.toDataURL(`misubi:${user.buddyCode}`, { width: 280, margin: 1, color: { dark: '#00e5ff', light: '#06060b' } }).then(setQrUrl)
+    }
+    if (!open) {
+      stopScanner()
+      setResult(null); setCode(''); setScannerOn(false); setCoords(null); setGpsError(null)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, user?.buddyCode])
 
-  const verify = async () => {
-    if (!code.trim()) return toast.error('Enter buddy code (or scan their QR)')
+  const fetchGps = () => {
+    return new Promise((resolve) => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setGpsError('Geolocation not supported on this device')
+        return resolve(null)
+      }
+      setGpsFetching(true)
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setGpsFetching(false)
+          const c = { lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy }
+          setCoords(c); setGpsError(null)
+          resolve(c)
+        },
+        (err) => {
+          setGpsFetching(false)
+          setGpsError(err.message || 'Could not get location')
+          resolve(null)
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+      )
+    })
+  }
+
+  const startScanner = async () => {
+    setScannerOn(true)
+    // dynamic import so SSR doesn't break
+    const { Html5Qrcode } = await import('html5-qrcode')
+    await new Promise(r => setTimeout(r, 50)) // let DOM render
+    const h5 = new Html5Qrcode(containerId, { verbose: false })
+    scannerRef.current = h5
+    try {
+      await h5.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        async (decodedText) => {
+          // decodedText e.g. "misubi:ABC123"
+          const c = decodedText.replace(/^misubi:/i, '').trim().toUpperCase()
+          if (!c) return
+          setCode(c)
+          await stopScanner()
+          await verify(c)
+        },
+        () => {} // ignore scan errors
+      )
+    } catch (e) {
+      toast.error('Camera permission required: ' + e.message)
+      setScannerOn(false)
+    }
+  }
+
+  const stopScanner = async () => {
+    try {
+      if (scannerRef.current) {
+        await scannerRef.current.stop()
+        await scannerRef.current.clear()
+      }
+    } catch (_) { /* ignore */ }
+    scannerRef.current = null
+    setScannerOn(false)
+  }
+
+  const verify = async (overrideCode) => {
+    const cc = (overrideCode || code).trim()
+    if (!cc) return toast.error('Enter buddy code or scan their QR')
     setLoading(true)
-    // simulate GPS within 50m radius confirmation
-    const r = await fetch(`${API}/meetup/verify`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: user.id, buddyCode: code.trim() }) })
+    // Get GPS first
+    let gps = coords
+    if (!gps) gps = await fetchGps()
+    const body = { userId: user.id, buddyCode: cc }
+    if (gps) { body.lat = gps.lat; body.lon = gps.lon }
+    const r = await fetch(`${API}/meetup/verify`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const d = await r.json()
     setLoading(false)
     setResult(d)
-    if (d.mutual && d.awarded) { flashPoints(20); toast.success(`Mutual scan verified! +20 awarded to both 🎉`); refreshUser() }
+    if (d.mutual && d.awarded) { flashPoints(20); toast.success('Mutual scan + GPS verified! +20 to both 🎉'); refreshUser() }
     else if (d.mutual) { toast(`Already buddies with ${d.buddyName}`) }
+    else if (d.gpsFailed) toast.error(`Too far apart (${d.distanceM}m) — must be within 50m`)
     else if (d.error) toast.error(d.error)
     else toast(d.message)
   }
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="bg-[#0a0a18] border-white/10 text-white max-w-md p-0 overflow-hidden">
-        <DialogHeader className="px-6 pt-5 pb-3 border-b border-white/10">
+      <DialogContent className="bg-[#0a0a18] border-white/10 text-white max-w-md p-0 overflow-hidden max-h-[92vh] overflow-y-auto">
+        <DialogHeader className="px-6 pt-5 pb-3 border-b border-white/10 sticky top-0 bg-[#0a0a18] z-10">
           <div className="flex items-center justify-between">
             <button onClick={onClose} className="text-slate-300 p-1.5 -ml-1 rounded-full hover:bg-white/10 flex items-center gap-1 text-xs"><ChevronRight className="w-4 h-4 rotate-180" /> Back</button>
             <DialogTitle className="flex items-center gap-2 text-base"><Sparkles className="w-5 h-5 text-pink-300" /> We Meet Here</DialogTitle>
             <button onClick={onClose} className="text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
           </div>
         </DialogHeader>
+
+        {/* GPS status bar */}
+        <div className="px-4 py-2 bg-emerald-500/10 border-b border-emerald-500/30 flex items-center gap-2 text-[11px]">
+          <MapPinned className={`w-3.5 h-3.5 ${coords ? 'text-emerald-400' : 'text-slate-400'}`} />
+          {gpsFetching ? (
+            <span className="text-amber-300">Getting your GPS location...</span>
+          ) : coords ? (
+            <span className="text-emerald-300 font-bold">GPS locked · accuracy ±{Math.round(coords.acc)}m</span>
+          ) : gpsError ? (
+            <span className="text-rose-300">GPS error: {gpsError}</span>
+          ) : (
+            <span className="text-slate-300">GPS will be requested on verify</span>
+          )}
+          <button onClick={fetchGps} className="ml-auto text-[10px] underline text-cyan-300">{coords ? 'Refresh' : 'Get GPS'}</button>
+        </div>
+
         <div className="grid grid-rows-2 gap-0">
           <div className="p-6 border-b border-white/10 bg-gradient-to-br from-cyan-500/10 to-blue-500/10">
-            <div className="text-[10px] uppercase font-bold text-cyan-300 mb-2">① Your QR (let your buddy scan)</div>
+            <div className="text-[10px] uppercase font-bold text-cyan-300 mb-2">① Your QR — let your buddy scan</div>
             <div className="flex items-center justify-center">
               {qrUrl ? <img src={qrUrl} alt="qr" className="rounded-xl border-2 border-cyan-400/40" /> : <div className="w-40 h-40 bg-white/5 animate-pulse rounded-xl" />}
             </div>
             <div className="text-center text-xs text-slate-400 mt-2">Buddy Code: <span className="text-cyan-300 font-bold tracking-widest">{user.buddyCode}</span></div>
           </div>
+
           <div className="p-6 bg-gradient-to-br from-pink-500/10 to-violet-500/10">
-            <div className="text-[10px] uppercase font-bold text-pink-300 mb-2">② Scan their QR (or enter code)</div>
-            <div className="relative">
-              <div className="h-40 rounded-xl border-2 border-dashed border-pink-400/40 bg-black/40 flex items-center justify-center relative overflow-hidden">
-                <ScanLine className="w-12 h-12 text-pink-300" />
-                <motion.div animate={{ y: [0, 140, 0] }} transition={{ duration: 2, repeat: Infinity }} className="absolute left-0 right-0 h-0.5 bg-pink-400 shadow-[0_0_20px_#ff4d8b]" />
-                <div className="absolute bottom-2 text-[10px] text-pink-300/70">Live camera simulation</div>
-              </div>
+            <div className="text-[10px] uppercase font-bold text-pink-300 mb-2">② Scan your buddy&apos;s QR</div>
+
+            <div className="relative h-56 rounded-xl border-2 border-pink-400/40 bg-black overflow-hidden">
+              {scannerOn ? (
+                <>
+                  <div id={containerId} className="w-full h-full [&_video]:!w-full [&_video]:!h-full [&_video]:!object-cover" />
+                  <button onClick={stopScanner} className="absolute top-2 right-2 z-10 p-1.5 rounded-full bg-black/60 text-white"><X className="w-4 h-4" /></button>
+                  <motion.div animate={{ y: [0, 200, 0] }} transition={{ duration: 2, repeat: Infinity }} className="pointer-events-none absolute left-4 right-4 h-0.5 bg-pink-400 shadow-[0_0_20px_#ff4d8b]" />
+                </>
+              ) : (
+                <button onClick={startScanner} className="absolute inset-0 flex flex-col items-center justify-center gap-2 hover:bg-white/5 transition">
+                  <Camera className="w-12 h-12 text-pink-300" />
+                  <span className="text-xs text-pink-200 font-bold">Tap to open camera scanner</span>
+                  <span className="text-[10px] text-slate-400">Live QR detection</span>
+                </button>
+              )}
             </div>
-            <div className="mt-3 flex gap-2">
-              <Input value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="Enter buddy code" className="bg-black/40 border-white/10 tracking-widest font-bold" />
-              <Button onClick={verify} disabled={loading} className="bg-gradient-to-r from-pink-500 to-violet-500 text-white font-bold">{loading ? '...' : 'Verify'}</Button>
+
+            <div className="mt-3 text-[10px] text-slate-500 text-center">or enter buddy code manually</div>
+            <div className="mt-1 flex gap-2">
+              <Input value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="6-char code" className="bg-black/40 border-white/10 tracking-widest font-bold" />
+              <Button onClick={() => verify()} disabled={loading} className="bg-gradient-to-r from-pink-500 to-violet-500 text-white font-bold">{loading ? '...' : 'Verify'}</Button>
             </div>
             {result && (
-              <div className={`mt-3 p-3 rounded-lg text-xs ${result.mutual ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
-                {result.mutual ? `✅ Mutual scan with ${result.buddyName} confirmed. GPS verified within 50m. +20 awarded to both!` : result.message}
+              <div className={`mt-3 p-3 rounded-lg text-xs ${result.mutual ? 'bg-emerald-500/20 text-emerald-300' : result.gpsFailed ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300'}`}>
+                {result.mutual ? `✅ Mutual scan with ${result.buddyName} confirmed${result.distanceM != null ? ` · ${result.distanceM}m apart` : ''}. +20 awarded to both!` : result.message}
               </div>
             )}
-            <div className="mt-2 text-[9px] text-slate-500 text-center">📍 GPS verified within 50m radius</div>
+            <div className="mt-2 text-[9px] text-slate-500 text-center">📍 GPS proximity check — must be within 50m</div>
           </div>
         </div>
       </DialogContent>

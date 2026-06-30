@@ -33,6 +33,16 @@ function tierFromPoints(p) {
   return 'Metro Rookie'
 }
 
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000
+  const toRad = (d) => (d * Math.PI) / 180
+  const dLat = toRad(lat2 - lat1)
+  const dLon = toRad(lon2 - lon1)
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+  return R * c
+}
+
 async function readJson(req) {
   try { return await req.json() } catch { return {} }
 }
@@ -321,14 +331,35 @@ async function handle(req, ctx) {
     }
 
     if (path === '/meetup/verify' && method === 'POST') {
-      const { userId, buddyCode } = await readJson(req)
+      const { userId, buddyCode, lat, lon } = await readJson(req)
       const me = await db.collection('users').findOne({ id: userId })
       const buddy = await db.collection('users').findOne({ buddyCode: (buddyCode || '').toUpperCase() })
       if (!me || !buddy) return cors(NextResponse.json({ error: 'invalid buddy code' }, { status: 400 }))
       if (me.id === buddy.id) return cors(NextResponse.json({ error: 'cannot meet yourself' }, { status: 400 }))
-      await db.collection('meetup_scans').insertOne({ id: uuidv4(), scannerId: me.id, scannedId: buddy.id, at: new Date().toISOString() })
+
+      // Record this scan with GPS coords if provided
+      const scanDoc = { id: uuidv4(), scannerId: me.id, scannedId: buddy.id, lat: lat ?? null, lon: lon ?? null, at: new Date().toISOString() }
+      await db.collection('meetup_scans').insertOne(scanDoc)
+
+      // Look for reverse scan
       const reverse = await db.collection('meetup_scans').findOne({ scannerId: buddy.id, scannedId: me.id })
       if (reverse) {
+        // Verify GPS proximity if both have coords
+        let gpsOk = true
+        let distanceM = null
+        if (lat != null && lon != null && reverse.lat != null && reverse.lon != null) {
+          distanceM = haversineMeters(lat, lon, reverse.lat, reverse.lon)
+          gpsOk = distanceM <= 50
+        }
+        if (!gpsOk) {
+          return cors(NextResponse.json({
+            mutual: false,
+            gpsFailed: true,
+            distanceM: Math.round(distanceM),
+            buddyName: buddy.nickname,
+            message: `You are ${Math.round(distanceM)}m apart. Get within 50m of ${buddy.nickname} and rescan.`,
+          }))
+        }
         let awarded = false
         if (!(me.meetupBuddies || []).includes(buddy.id)) {
           const myNew = (me.points || 0) + 20
@@ -341,7 +372,7 @@ async function handle(req, ctx) {
         }
         await db.collection('users').updateOne({ id: me.id }, { $addToSet: { friends: buddy.id } })
         await db.collection('users').updateOne({ id: buddy.id }, { $addToSet: { friends: me.id } })
-        return cors(NextResponse.json({ mutual: true, buddyName: buddy.nickname, buddyId: buddy.id, buddyAvatar: buddy.avatar, awarded: awarded ? 20 : 0 }))
+        return cors(NextResponse.json({ mutual: true, buddyName: buddy.nickname, buddyId: buddy.id, buddyAvatar: buddy.avatar, awarded: awarded ? 20 : 0, distanceM: distanceM != null ? Math.round(distanceM) : null }))
       }
       return cors(NextResponse.json({ mutual: false, buddyName: buddy.nickname, message: 'Scan registered. Waiting for ' + buddy.nickname + ' to scan you back.' }))
     }

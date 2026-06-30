@@ -278,7 +278,7 @@ backend:
 frontend:
   - task: "Onboarding gateway with mandatory T&C"
     implemented: true
-    working: "NA"
+    working: true
     file: "app/page.js"
     stuck_count: 0
     priority: "high"
@@ -287,12 +287,114 @@ frontend:
       - working: "NA"
         agent: "main"
         comment: "Visually verified via screenshot - dark futuristic theme, real name + nickname + avatar grid + mandatory checkbox blocking Board button."
+      - working: true
+        agent: "testing"
+        comment: "✅ TESTED. Splash screen with animated Misubi logo appears for ~1.8s then transitions to auth screen. Auth screen shows Log In/Sign Up tabs, logo, fields, Forgot password link, Google sign-in button with G icon. Sign up flow works: fills Full Name, Email, Password, Confirm Password, checks T&C checkbox (mandatory), clicks Sign Up submit button → ProfileSetupStep screen appears with avatar circle, nickname field, emoji grid, Continue button. Custom photo upload and emoji selection both work. After Continue, lands on Routes page with welcome toast."
+  - task: "Routes tab with metro planner"
+    implemented: true
+    working: true
+    file: "app/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "✅ TESTED. Top bar shows Misubi logo + brand + tier pts + avatar. Planner card has From/To station selects, swap button (↕), toolbar Route/Return/Map/Share. Station picker modal opens with 262 Delhi Metro stations + search box. Selected Azadpur → Janak Puri East, clicked Find Routes → shows 3 route variant tabs (Shortest/Least Changes/Longest) with fare/time/first/last/stations summary table and colored vertical route track. CRITICAL: NO 'Encountered two children with the same key' warnings in console. All 3 tabs work, route changes correctly. Active Route button opens Google-Maps-style journey screen with gradient instruction card, ETA/stops left/Pause button, progress bar, 'You are at' card with pulsing train icon, journey timeline. Station progression works (~12 seconds = 2-3 stations). Pause stops progression, Resume continues. Exit returns to routes."
+  - task: "Community Chat with station rooms"
+    implemented: true
+    working: true
+    file: "app/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "✅ TESTED. Station search bar at top: 'Search a station to open its chatroom...'. Global Community heading with live message count visible. CRITICAL: NO hydration errors / nested button errors in console. Sent message in Global chat - appears correctly. Clicked station search pill → station picker opens. Searched 'Rajiv' → clicked 'Rajiv Chowk' → heading changed to '🚇 Rajiv Chowk room' with 'leave room' pill (red). Sent message in station room - shows correctly. Clicked 'leave room' pill → returned to Global. Station-only messages NOT visible in Global (correct scoping)."
+  - task: "3-Dot Menu (Block/Report split)"
+    implemented: true
+    working: true
+    file: "app/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "✅ TESTED. Clicked ⋮ icon on message. Dropdown shows SEPARATE entries: 'Send Friend Request', 'Share Location (off)', 'Mute / Sound Off', 'Report User' (amber), 'Block User' (rose). Report and Block are SEPARATE items, NOT combined. Verified both visible as distinct menu items."
+  - task: "Friends Tab & We Meet Here"
+    implemented: true
+    working: true
+    file: "app/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "✅ TESTED. Friends tab shows two stat cards: 'We Meet Here' (pink/violet gradient) and 'X Friends'. Clicked 'We Meet Here' card → modal opens with: Back arrow + 'We Meet Here' title + X close (top header), GPS status bar (green emerald section), ① Your QR section with QR image + buddy code displayed (6 chars), ② Camera scanner section with 'Tap to open camera scanner' button, Manual buddy code input + Verify button. Clicked 'Get GPS' button - browser permission requested (denied in headless - graceful handling). Clicked 'Tap to open camera scanner' - camera permission requested (denied in headless - graceful toast). Typed fake code 'FAKE12' and clicked Verify - toasted 'invalid buddy code' (400 error expected). Closed modal with Escape - returns to Friends tab."
+  - task: "Profile Tab & Edit Profile"
+    implemented: true
+    working: true
+    file: "app/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "✅ TESTED. Profile shows: avatar (custom photo or emoji), nickname, real name, email, tier badge, points, progress bar, Edit Profile button, Buddy QR card, Help & Support, Terms & Privacy, Sign out. Clicked 'Edit Profile' button → modal opens with avatar with camera + remove buttons, real name field, nickname field, emoji avatar grid, Cancel/Save buttons. Changed nickname to 'TestNick805584' and clicked Save - toast 'Profile updated ✓' and new nickname shows. Clicked Edit Profile again, clicked Cancel - modal closes without saving."
+  - task: "Leaderboard"
+    implemented: true
+    working: true
+    file: "app/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "✅ TESTED. Leaderboard shows tier strip with 5 tiers (Rookie/Scout/Expert/Navigator/Legend). Current user is highlighted with cyan ring and '(you)' label. All tiers visible and working correctly."
+  - task: "Help & Support"
+    implemented: true
+    working: true
+    file: "app/page.js"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "✅ TESTED. Profile tab → 'Help & Support' → modal opens. Category dropdown, description textarea, 'Submit Ticket' button all visible. Filled description 'Test support ticket from E2E test', clicked Submit Ticket → success screen shows ticket number 'MB-XXXX' format."
+  - task: "Legal/Terms modal"
+    implemented: true
+    working: true
+    file: "app/page.js"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "✅ TESTED. Profile tab → 'Terms, Privacy & Legal' → modal opens with 5 numbered clauses visible (1., 2., 3., 4., 5.). All clauses displayed correctly."
+  - task: "Logout"
+    implemented: true
+    working: true
+    file: "app/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "✅ TESTED. Clicked 'Sign out' → returns to splash → auth screen. localStorage cleared (mb_user_id = null). Logout flow working correctly."
 
 metadata:
   created_by: "main_agent"
   version: "1.0"
-  test_sequence: 2
-  run_ui: false
+  test_sequence: 3
+  run_ui: true
 
 test_plan:
   current_focus: []
@@ -309,3 +411,5 @@ agent_communication:
     message: "✅ COMPREHENSIVE BACKEND TESTING COMPLETE - ALL 46 TESTS PASSED! Tested all endpoints: user registration (uuid, buddyCode, tier system), points/tier promotions (all 5 tiers verified), community chat (messages, voting with self-vote block, toggle, resolve), friend system (request/accept/mutual friends), private messaging (bidirectional, sorted), meetup dual-scan (mutual detection, +20 points, auto-friend), leaderboard (sorted desc), support tickets (MB- prefix), and CORS headers. Zero failures. Backend is production-ready."
   - agent: "testing"
     message: "✅ NEW ENDPOINTS + REGRESSION TESTING COMPLETE - ALL TESTS PASSED! NEW ENDPOINTS TESTED: (1) Auth Signup - returns user with id/email/nickname/buddyCode/tier/provider, duplicate email→409, missing fields→400. (2) Auth Login - correct credentials→200, wrong password→401, missing fields→400. (3) Auth Google - invalid session→401, missing session_id→400. (4) Auth Forgot - returns 200 with ok:true. (5) User Update (PUT /api/users/{id}) - updates realName/nickname/avatar/photo, preserves points/tier/buddyCode/friends. (6) Station-scoped chat - POST with station field, GET ?station=X returns ONLY station X messages, GET without station returns ONLY global messages (no bleed). (7) Metro endpoints - 262 stations, 10 lines, 3 routes with UNIQUE kinds (shortest/longest/least). REGRESSION: All existing endpoints verified working (user registration, points/tiers, chat voting/resolve, friends, private messages, meetup dual-scan, leaderboard, support tickets, CORS). Total: 50+ test cases, ZERO failures. Backend fully production-ready."
+  - agent: "testing"
+    message: "✅ FULL E2E UI TESTING COMPLETE - ALL 11 FLOWS PASSED! Tested on mobile viewport (420x900) at https://36d30b97-1c25-4915-ac32-08ab06782eb2.preview.emergentagant.com/. CRITICAL CONSOLE ERROR CHECKS: (1) ✅ NO duplicate key warnings (especially 'longest') - tested all 3 route tabs multiple times. (2) ✅ NO nested <button> in <button> hydration errors. (3) ✅ NO React hydration mismatches. MINOR ISSUES: 12 warnings about 'Missing Description or aria-describedby for DialogContent' (accessibility - not blocking). 1 expected 400 error when verifying fake buddy code 'FAKE12'. ALL FLOWS WORKING: Splash+Auth, Sign Up with T&C, ProfileSetup, Routes with 3 variants, Active Journey with pause/resume, Community Chat (global+station-scoped), 3-dot menu (Report/Block SEPARATE), Friends+We Meet Here, Profile+Edit, Leaderboard with 5 tiers, Help&Support ticket creation, Legal/Terms 5 clauses, Logout with localStorage clear. ZERO MAJOR ISSUES. UI is production-ready."
