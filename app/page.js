@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, createContext, useContext } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
 import QRCode from 'qrcode'
@@ -10,6 +10,7 @@ import {
   Send, Image as ImageIcon, QrCode, Camera, ScanLine, X, ChevronRight, Shield, HelpCircle, FileText,
   Zap, Train, Sparkles, Clock, Route, Repeat, ArrowRight, LogOut, Crown, Star,
   ArrowLeftRight, ArrowUpDown, Map, Share2,
+  Bot, Video, Languages, MicOff, AlertTriangle, Globe, Phone, VideoOff, Radio,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -36,6 +37,26 @@ function MisubiLogo({ size = 40, className = '' }) {
     <img src="/misubi-logo.png" alt="Misubi" style={{ width: size, height: size }} className={`rounded-xl object-cover ${className}`} />
   )
 }
+
+// ===== I18N / Language context =====
+const STRINGS = {
+  English: {
+    routes: 'Routes', community: 'Community', friends: 'Friends', ranks: 'Ranks', you: 'You',
+    askMisubi: 'Ask Misubi AI', videoCall: 'AI Video Call', sos: 'SOS', live: 'Live',
+    askCommunity: 'Ask the community instead', stationCountdown: 'Station Countdown',
+    languageEN: 'English', languageHI: 'हिन्दी',
+    listening: 'Listening...', sayCommand: 'Say "Take me to..."',
+  },
+  Hindi: {
+    routes: 'रूट', community: 'कम्युनिटी', friends: 'दोस्त', ranks: 'रैंक', you: 'आप',
+    askMisubi: 'मिसुबि AI से पूछें', videoCall: 'AI वीडियो कॉल', sos: 'SOS', live: 'लाइव',
+    askCommunity: 'समुदाय से पूछें', stationCountdown: 'स्टेशन गिनती',
+    languageEN: 'English', languageHI: 'हिन्दी',
+    listening: 'सुन रहा हूँ...', sayCommand: 'कहें "मुझे ले चलो..."',
+  },
+}
+const LangCtx = createContext({ lang: 'English', setLang: () => {}, t: STRINGS.English })
+function useLang() { return useContext(LangCtx) }
 
 // ===== Floating points =====
 function FloatingPoints({ events }) {
@@ -69,6 +90,19 @@ export default function App() {
   const [meetupOpen, setMeetupOpen] = useState(false)
   const [splashDone, setSplashDone] = useState(false)
   const [googleLoading, setGoogleLoading] = useState(false)
+  const [aiChatOpen, setAiChatOpen] = useState(false)
+  const [aiVideoOpen, setAiVideoOpen] = useState(false)
+  const [lang, setLang] = useState('English')
+  const [voiceOn, setVoiceOn] = useState(false)
+  const [routesTabRef, setRoutesTabRef] = useState(null) // imperative voice handle
+
+  // Restore language preference
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const saved = localStorage.getItem('mb_lang')
+    if (saved === 'Hindi' || saved === 'English') setLang(saved)
+  }, [])
+  useEffect(() => { if (typeof window !== 'undefined') localStorage.setItem('mb_lang', lang) }, [lang])
 
   // Splash duration
   useEffect(() => {
@@ -127,26 +161,37 @@ export default function App() {
 
   if (!splashDone) return <Splash />
   if (googleLoading) return <Splash subtitle="Signing you in with Google..." />
-  if (!user) return <AuthFlow onDone={(u) => { localStorage.setItem('mb_user_id', u.id); setUser(u) }} onLegal={() => setLegalOpen(true)} legalOpen={legalOpen} setLegalOpen={setLegalOpen} />
+  if (!user) return (
+    <LangCtx.Provider value={{ lang, setLang, t: STRINGS[lang] || STRINGS.English }}>
+      <AuthFlow onDone={(u) => { localStorage.setItem('mb_user_id', u.id); setUser(u) }} onLegal={() => setLegalOpen(true)} legalOpen={legalOpen} setLegalOpen={setLegalOpen} />
+    </LangCtx.Provider>
+  )
 
   return (
-    <div className="min-h-screen pb-24 max-w-md mx-auto relative bg-gradient-to-b from-[#06060b] via-[#0a0a18] to-[#06060b]">
-      <FloatingPoints events={pointEvents} />
-      <TopBar user={user} onProfile={() => setTab('profile')} />
+    <LangCtx.Provider value={{ lang, setLang, t: STRINGS[lang] || STRINGS.English }}>
+      <div className="min-h-screen pb-24 max-w-md mx-auto relative bg-gradient-to-b from-[#06060b] via-[#0a0a18] to-[#06060b]">
+        <FloatingPoints events={pointEvents} />
+        <TopBar user={user} onProfile={() => setTab('profile')} lang={lang} setLang={setLang} />
 
-      <main className="px-4 pt-3">
-        {tab === 'routes' && <RoutesTab user={user} flashPoints={flashPoints} refreshUser={refreshUser} />}
-        {tab === 'chat' && <ChatTab user={user} flashPoints={flashPoints} refreshUser={refreshUser} />}
-        {tab === 'friends' && <FriendsTab user={user} flashPoints={flashPoints} refreshUser={refreshUser} openMeetup={() => setMeetupOpen(true)} />}
-        {tab === 'leaderboard' && <LeaderboardTab user={user} />}
-        {tab === 'profile' && <ProfileTab user={user} setUser={setUser} onLogout={() => { localStorage.removeItem('mb_user_id'); setUser(null) }} openLegal={() => setLegalOpen(true)} openHelp={() => setHelpOpen(true)} openMeetup={() => setMeetupOpen(true)} />}
-      </main>
+        <main className="px-4 pt-3">
+          {tab === 'routes' && <RoutesTab user={user} flashPoints={flashPoints} refreshUser={refreshUser} />}
+          {tab === 'chat' && <ChatTab user={user} flashPoints={flashPoints} refreshUser={refreshUser} />}
+          {tab === 'friends' && <FriendsTab user={user} flashPoints={flashPoints} refreshUser={refreshUser} openMeetup={() => setMeetupOpen(true)} />}
+          {tab === 'leaderboard' && <LeaderboardTab user={user} />}
+          {tab === 'profile' && <ProfileTab user={user} setUser={setUser} onLogout={() => { localStorage.removeItem('mb_user_id'); setUser(null) }} openLegal={() => setLegalOpen(true)} openHelp={() => setHelpOpen(true)} openMeetup={() => setMeetupOpen(true)} />}
+        </main>
 
-      <BottomNav tab={tab} setTab={setTab} />
-      <LegalModal open={legalOpen} onClose={() => setLegalOpen(false)} />
-      <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} user={user} />
-      <MeetupModal open={meetupOpen} onClose={() => setMeetupOpen(false)} user={user} flashPoints={flashPoints} refreshUser={refreshUser} />
-    </div>
+        {/* Floating AI + Video + SOS dock */}
+        <FloatingActionDock onAi={() => setAiChatOpen(true)} onVideo={() => setAiVideoOpen(true)} user={user} />
+
+        <BottomNav tab={tab} setTab={setTab} />
+        <LegalModal open={legalOpen} onClose={() => setLegalOpen(false)} />
+        <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} user={user} />
+        <MeetupModal open={meetupOpen} onClose={() => setMeetupOpen(false)} user={user} flashPoints={flashPoints} refreshUser={refreshUser} />
+        <AiChatModal open={aiChatOpen} onClose={() => setAiChatOpen(false)} user={user} onEscalate={() => { setAiChatOpen(false); setTab('chat') }} />
+        <AiVideoModal open={aiVideoOpen} onClose={() => setAiVideoOpen(false)} user={user} />
+      </div>
+    </LangCtx.Provider>
   )
 }
 
@@ -426,7 +471,7 @@ async function compressImageToDataUrl(file, maxDim = 800, targetKB = 100) {
 }
 
 // ============== TOP BAR ==============
-function TopBar({ user, onProfile }) {
+function TopBar({ user, onProfile, lang, setLang }) {
   const tier = tierOf(user.points || 0)
   return (
     <header className="sticky top-0 z-40 backdrop-blur-xl bg-[#06060b]/80 border-b border-white/5 px-4 py-3 flex items-center justify-between">
@@ -437,10 +482,16 @@ function TopBar({ user, onProfile }) {
           <div className="text-[10px] text-slate-400 -mt-0.5">smart metro · live</div>
         </div>
       </div>
-      <button onClick={onProfile} className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10">
-        <div className={`text-xs font-bold bg-gradient-to-r ${tier.color} bg-clip-text text-transparent`}>{user.points || 0} pts</div>
-        <AvatarDisplay avatar={user.avatar} photo={user.photo} size={28} />
-      </button>
+      <div className="flex items-center gap-2">
+        <button onClick={() => setLang(lang === 'English' ? 'Hindi' : 'English')} className="flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-bold hover:bg-white/10" title="Toggle language">
+          <Globe className="w-3 h-3 text-cyan-300" />
+          {lang === 'English' ? 'EN' : 'हि'}
+        </button>
+        <button onClick={onProfile} className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10">
+          <div className={`text-xs font-bold bg-gradient-to-r ${tier.color} bg-clip-text text-transparent`}>{user.points || 0} pts</div>
+          <AvatarDisplay avatar={user.avatar} photo={user.photo} size={28} />
+        </button>
+      </div>
     </header>
   )
 }
@@ -570,9 +621,12 @@ function RoutesTab({ user, flashPoints, refreshUser }) {
       )}
 
       <Card className="p-4 bg-gradient-to-br from-white/5 to-white/[0.02] border-white/10">
-        <div className="flex items-center gap-2 mb-3">
-          <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <h2 className="text-lg font-bold">Misubi Route Planner</h2>
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <h2 className="text-lg font-bold">Misubi Route Planner</h2>
+          </div>
+          <VoiceCommandButton stations={stations} onMatch={(fId, tId) => { setFrom(fId); setTo(tId); generateRoutes(fId, tId) }} />
         </div>
         <div className="space-y-3">
           <StationSelect label="From" icon={<MapPin className="w-5 h-5 text-emerald-400" />} stations={stations} value={from} onChange={setFrom} placeholder="Current station" />
@@ -1184,6 +1238,8 @@ function FriendsTab({ user, flashPoints, refreshUser, openMeetup }) {
         </Card>
       </div>
 
+      <ShareStationButton user={user} />
+
       {incomingDetailed.length > 0 && (
         <div>
           <h3 className="text-xs uppercase tracking-wider text-slate-400 mb-2">📥 Friend Requests</h3>
@@ -1233,6 +1289,16 @@ function PrivateChat({ user, other, onBack }) {
   const fileRef = useRef(null)
   const scrollRef = useRef(null)
   const isBuddy = (user.meetupBuddies || []).includes(other.id)
+  const [eta, setEta] = useState(null)
+
+  const loadEta = async () => {
+    try {
+      const r = await fetch(`${API}/meetup/eta?a=${user.id}&b=${other.id}`)
+      const d = await r.json()
+      setEta(d)
+    } catch (_) { /* ignore */ }
+  }
+  useEffect(() => { if (isBuddy) { loadEta(); const i = setInterval(loadEta, 15000); return () => clearInterval(i) } }, [isBuddy, other.id]) // eslint-disable-line
 
   const load = async () => {
     const r = await fetch(`${API}/private/messages?a=${user.id}&b=${other.id}`)
@@ -1288,7 +1354,7 @@ function PrivateChat({ user, other, onBack }) {
       <div className="flex items-center gap-3 pb-3 border-b border-white/10 mb-3">
         <button onClick={onBack} className="text-slate-400 p-1.5 -ml-1 rounded-full hover:bg-white/10"><ChevronRight className="w-5 h-5 rotate-180" /></button>
         <AvatarDisplay avatar={other.avatar} photo={other.photo} size={40} />
-        <div>
+        <div className="flex-1">
           <div className="font-bold text-sm flex items-center gap-2">
             {other.nickname}
             {isBuddy && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-black font-black">⚡ Meetup Buddy</span>}
@@ -1296,6 +1362,31 @@ function PrivateChat({ user, other, onBack }) {
           <div className="text-[10px] text-emerald-400">● End-to-end private</div>
         </div>
       </div>
+
+      {isBuddy && eta && (
+        <Card className="p-3 mb-3 bg-gradient-to-r from-amber-500/15 to-pink-500/15 border-amber-400/30">
+          {eta.available ? (
+            <>
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-1.5"><Train className="w-4 h-4 text-amber-300" /><span className="text-[10px] uppercase font-bold text-amber-200">Station Countdown · ETA</span></div>
+                <span className="text-xs font-black text-white">{eta.etaMin} min</span>
+              </div>
+              <div className="flex items-center gap-2 text-[10px] text-slate-300 mb-2">
+                <span className="font-bold text-amber-200">{eta.totalStops}</span> stops · {eta.interchanges} interchange{eta.interchanges !== 1 ? 's' : ''}
+              </div>
+              <div className="relative h-2 bg-black/40 rounded-full overflow-hidden">
+                {Array.from({ length: Math.min(eta.totalStops, 15) }).map((_, i) => (
+                  <div key={i} className="absolute top-0 bottom-0 w-px bg-black/60" style={{ left: `${((i + 1) / Math.min(eta.totalStops, 15)) * 100}%` }} />
+                ))}
+                <motion.div className="absolute top-0 left-0 h-full bg-gradient-to-r from-amber-400 to-pink-500" animate={{ width: '6%' }} />
+              </div>
+              <div className="text-[9px] text-slate-500 mt-1.5">Updated {eta.posUpdatedAt ? new Date(eta.posUpdatedAt).toLocaleTimeString() : 'just now'}</div>
+            </>
+          ) : (
+            <div className="text-[10px] text-slate-400 flex items-center gap-2"><Train className="w-3.5 h-3.5" /> {eta.message || 'Share your station with each other to see live ETA'}</div>
+          )}
+        </Card>
+      )}
 
       <div ref={scrollRef} className="space-y-2 max-h-[calc(100vh-280px)] overflow-y-auto">
         {messages.length === 0 && <div className="text-center text-slate-500 text-sm py-8">Say hi to {other.nickname} 👋</div>}
@@ -1889,3 +1980,458 @@ function HelpModal({ open, onClose, user }) {
     </Dialog>
   )
 }
+
+// ============== FLOATING ACTION DOCK (AI Chat + AI Video + SOS) ==============
+function FloatingActionDock({ onAi, onVideo, user }) {
+  const [sosOpen, setSosOpen] = useState(false)
+  const [showLabels, setShowLabels] = useState(false)
+  const { t } = useLang()
+  return (
+    <>
+      <div className="fixed right-3 bottom-24 z-30 flex flex-col gap-2.5 items-end">
+        <motion.button onClick={() => setSosOpen(true)} initial={{ scale: 0 }} animate={{ scale: 1 }} whileTap={{ scale: 0.9 }} className="w-12 h-12 rounded-full bg-gradient-to-br from-rose-500 to-red-700 shadow-[0_0_24px_rgba(244,63,94,0.5)] flex items-center justify-center text-white font-black text-xs ring-2 ring-rose-400/40">
+          {t.sos}
+        </motion.button>
+        <motion.button onClick={onVideo} initial={{ scale: 0 }} animate={{ scale: 1 }} whileTap={{ scale: 0.9 }} className="w-12 h-12 rounded-full bg-gradient-to-br from-violet-500 to-purple-700 shadow-[0_0_20px_rgba(168,85,247,0.5)] flex items-center justify-center text-white">
+          <Video className="w-5 h-5" />
+        </motion.button>
+        <motion.button onClick={onAi} initial={{ scale: 0 }} animate={{ scale: 1, rotate: [0, 5, -5, 0] }} transition={{ rotate: { duration: 3, repeat: Infinity } }} whileTap={{ scale: 0.9 }} className="w-14 h-14 rounded-full bg-gradient-to-br from-cyan-400 via-blue-500 to-pink-500 shadow-[0_0_30px_rgba(56,189,248,0.6)] flex items-center justify-center text-white ring-2 ring-cyan-300/40">
+          <Bot className="w-6 h-6" />
+        </motion.button>
+      </div>
+      <SosModal open={sosOpen} onClose={() => setSosOpen(false)} user={user} />
+    </>
+  )
+}
+
+// ============== SOS MODAL ==============
+function SosModal({ open, onClose, user, targetUser }) {
+  const [reason, setReason] = useState('')
+  const [ctx, setCtx] = useState('')
+  const [sent, setSent] = useState(null)
+  const [sending, setSending] = useState(false)
+
+  const submit = async (action) => {
+    if (!reason) return toast.error('Pick a reason')
+    setSending(true)
+    let coords = null
+    try {
+      coords = await new Promise((res) => navigator.geolocation?.getCurrentPosition((p) => res({ lat: p.coords.latitude, lon: p.coords.longitude }), () => res(null), { timeout: 4000 }))
+    } catch (_) { /* ignore */ }
+    const r = await fetch(`${API}/sos`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: user.id, targetId: targetUser?.id, reason, context: ctx, action, lat: coords?.lat, lon: coords?.lon }) })
+    const d = await r.json()
+    setSending(false)
+    setSent(d)
+    toast.success(`Report filed · ${d.ticketNumber}`)
+  }
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) { setReason(''); setCtx(''); setSent(null) } onClose() }}>
+      <DialogContent className="bg-[#0a0a18] border-rose-500/30 text-white max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-rose-300"><AlertTriangle className="w-5 h-5" /> Safety / SOS</DialogTitle>
+        </DialogHeader>
+        {sent ? (
+          <div className="text-center py-4 space-y-2">
+            <ShieldAlert className="w-12 h-12 text-rose-400 mx-auto" />
+            <div className="text-2xl font-black text-rose-300">{sent.ticketNumber}</div>
+            <div className="text-xs text-slate-300">Your report has been filed and routed to moderators. Stay safe.</div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {targetUser && (
+              <div className="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center gap-3">
+                <AvatarDisplay avatar={targetUser.avatar} photo={targetUser.photo} size={36} />
+                <div className="flex-1 text-sm">Reporting <span className="font-bold">{targetUser.nickname}</span></div>
+              </div>
+            )}
+            <Select value={reason} onValueChange={setReason}>
+              <SelectTrigger className="bg-black/40 border-white/10"><SelectValue placeholder="Reason for report" /></SelectTrigger>
+              <SelectContent className="bg-[#0a0a18] border-white/10 text-white">
+                <SelectItem value="harassment">Harassment / abuse</SelectItem>
+                <SelectItem value="impersonation">Impersonation / fake profile</SelectItem>
+                <SelectItem value="threat">Physical threat in the metro</SelectItem>
+                <SelectItem value="theft">Theft / suspicious behavior</SelectItem>
+                <SelectItem value="medical">Medical emergency</SelectItem>
+                <SelectItem value="other">Other safety concern</SelectItem>
+              </SelectContent>
+            </Select>
+            <Textarea value={ctx} onChange={e => setCtx(e.target.value)} placeholder="Briefly describe what happened (optional)" className="bg-black/40 border-white/10" />
+            <div className="grid grid-cols-2 gap-2">
+              <Button onClick={() => submit('report')} disabled={sending} className="bg-amber-500 hover:bg-amber-600 text-black font-bold">Report only</Button>
+              <Button onClick={() => submit('block')} disabled={sending || !targetUser} className="bg-rose-500 hover:bg-rose-600 text-white font-bold">Report &amp; Block</Button>
+            </div>
+            <div className="text-[10px] text-slate-500 text-center">Your live GPS is attached to help moderators respond fast.</div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// ============== AI CHAT MODAL ==============
+function AiChatModal({ open, onClose, user, onEscalate }) {
+  const { lang, t } = useLang()
+  const [msgs, setMsgs] = useState([])
+  const [input, setInput] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [escalate, setEscalate] = useState(false)
+  const [sessionId] = useState(() => Math.random().toString(36).slice(2))
+  const scrollRef = useRef(null)
+  const recogRef = useRef(null)
+  const [listening, setListening] = useState(false)
+
+  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight }, [msgs.length])
+
+  const send = async (override) => {
+    const text = (override || input).trim()
+    if (!text) return
+    setInput('')
+    setMsgs(m => [...m, { role: 'user', content: text }])
+    setLoading(true)
+    setEscalate(false)
+    try {
+      const r = await fetch(`${API}/ai/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, message: text, language: lang }) })
+      const d = await r.json()
+      if (d.error) {
+        setMsgs(m => [...m, { role: 'assistant', content: `⚠️ ${d.error}` }])
+      } else {
+        setMsgs(m => [...m, { role: 'assistant', content: d.reply }])
+        if (d.escalate) setEscalate(true)
+        // TTS
+        if (typeof window !== 'undefined' && window.speechSynthesis) {
+          const u = new SpeechSynthesisUtterance(d.reply)
+          u.lang = lang === 'Hindi' ? 'hi-IN' : 'en-IN'
+          window.speechSynthesis.speak(u)
+        }
+      }
+    } catch (e) {
+      setMsgs(m => [...m, { role: 'assistant', content: '⚠️ Network error' }])
+    } finally { setLoading(false) }
+  }
+
+  const startVoice = () => {
+    const SR = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null
+    if (!SR) return toast.error('Voice not supported on this browser')
+    const r = new SR()
+    r.lang = lang === 'Hindi' ? 'hi-IN' : 'en-IN'
+    r.continuous = false
+    r.interimResults = false
+    r.onresult = (e) => { const text = e.results[0][0].transcript; setInput(text); setListening(false); send(text) }
+    r.onerror = () => { setListening(false) }
+    r.onend = () => setListening(false)
+    r.start()
+    recogRef.current = r
+    setListening(true)
+  }
+  const stopVoice = () => { recogRef.current?.stop(); setListening(false) }
+
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="bg-gradient-to-b from-[#0a0a18] to-[#06060b] border-cyan-500/30 text-white max-w-md h-[80vh] flex flex-col p-0 overflow-hidden">
+        <DialogHeader className="px-5 pt-4 pb-3 border-b border-white/10 sticky top-0 bg-[#0a0a18]/95 backdrop-blur z-10">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <div className="w-9 h-9 rounded-full bg-gradient-to-br from-cyan-400 via-blue-500 to-pink-500 flex items-center justify-center"><Bot className="w-5 h-5 text-white" /></div>
+              <div>
+                <DialogTitle className="text-base">{t.askMisubi}</DialogTitle>
+                <div className="text-[10px] text-emerald-400">● {lang} · powered by GPT-5</div>
+              </div>
+            </div>
+            <button onClick={onClose} className="text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+          </div>
+        </DialogHeader>
+
+        <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+          {msgs.length === 0 && (
+            <div className="text-center py-6 space-y-2">
+              <Sparkles className="w-8 h-8 text-cyan-300 mx-auto" />
+              <div className="text-sm text-slate-300">{lang === 'Hindi' ? 'मेट्रो, स्टेशन, किराया, टाइमिंग कुछ भी पूछिए।' : 'Ask me anything about Delhi Metro routes, stations, fares, timings, gates...'}</div>
+              <div className="grid grid-cols-1 gap-1.5 mt-3">
+                {(lang === 'Hindi' ? ['राजीव चौक से हौज खास कितने स्टेशन हैं?', 'पीली लाइन का पहला और आखिरी ट्रेन समय?', 'AIIMS स्टेशन का गेट नंबर 1 कहाँ है?'] : ['How many stations from Rajiv Chowk to Hauz Khas?', 'First & last train on Yellow Line?', 'Where is gate 1 of AIIMS station?']).map(q => (
+                  <button key={q} onClick={() => send(q)} className="text-xs px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-left hover:bg-white/10">{q}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          {msgs.map((m, i) => (
+            <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div className={`max-w-[80%] px-3 py-2 rounded-2xl text-sm ${m.role === 'user' ? 'bg-cyan-500/30 border border-cyan-400/30' : 'bg-white/10 border border-white/10'}`}>{m.content}</div>
+            </div>
+          ))}
+          {loading && (
+            <div className="flex justify-start">
+              <div className="px-3 py-2 rounded-2xl bg-white/10 border border-white/10 text-sm flex gap-1">
+                <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" style={{ animationDelay: '0.2s' }} />
+                <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" style={{ animationDelay: '0.4s' }} />
+              </div>
+            </div>
+          )}
+          {escalate && (
+            <motion.button initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} onClick={onEscalate} className="w-full p-3 rounded-2xl bg-gradient-to-r from-amber-500 to-rose-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg">
+              <Users className="w-4 h-4" /> {t.askCommunity}
+            </motion.button>
+          )}
+        </div>
+
+        <div className="border-t border-white/10 p-3 bg-black/40 flex gap-2 items-center">
+          <button onClick={listening ? stopVoice : startVoice} className={`w-10 h-10 rounded-full flex items-center justify-center ${listening ? 'bg-rose-500 animate-pulse' : 'bg-white/10'}`}>
+            {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+          </button>
+          <Input value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} placeholder={listening ? t.listening : (lang === 'Hindi' ? 'अपना सवाल लिखें...' : 'Type your transit question...')} className="bg-black/40 border-white/10" />
+          <Button onClick={() => send()} disabled={loading || !input.trim()} className="bg-cyan-400 text-black font-bold px-3"><Send className="w-4 h-4" /></Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// ============== AI VIDEO CALL MODAL ==============
+function AiVideoModal({ open, onClose, user }) {
+  const { lang, t } = useLang()
+  const videoRef = useRef(null)
+  const streamRef = useRef(null)
+  const [streamOn, setStreamOn] = useState(false)
+  const [analyzing, setAnalyzing] = useState(false)
+  const [reply, setReply] = useState('')
+  const [history, setHistory] = useState([])
+  const [autoMode, setAutoMode] = useState(false)
+  const autoTimerRef = useRef(null)
+  const [context, setContext] = useState('')
+
+  useEffect(() => { if (!open) stop() }, [open]) // eslint-disable-line
+
+  const start = async () => {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+      streamRef.current = s
+      if (videoRef.current) { videoRef.current.srcObject = s; await videoRef.current.play() }
+      setStreamOn(true)
+    } catch (e) {
+      toast.error('Camera permission required: ' + e.message)
+    }
+  }
+  const stop = () => {
+    if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null }
+    setStreamOn(false); setAutoMode(false)
+    if (autoTimerRef.current) clearInterval(autoTimerRef.current)
+  }
+
+  const captureAndAnalyze = async () => {
+    const v = videoRef.current
+    if (!v || !v.videoWidth) return
+    setAnalyzing(true)
+    const canvas = document.createElement('canvas')
+    const maxW = 720
+    const scale = Math.min(1, maxW / v.videoWidth)
+    canvas.width = v.videoWidth * scale
+    canvas.height = v.videoHeight * scale
+    canvas.getContext('2d').drawImage(v, 0, 0, canvas.width, canvas.height)
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.7)
+    try {
+      const r = await fetch(`${API}/ai/vision`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ imageBase64: dataUrl, language: lang, context, prompt: lang === 'Hindi' ? 'मैं कहाँ हूँ और मुझे क्या करना चाहिए?' : 'Where am I and what should I do next?' }) })
+      const d = await r.json()
+      if (d.error) {
+        toast.error(d.error)
+      } else {
+        setReply(d.reply)
+        setHistory(h => [{ when: new Date(), text: d.reply }, ...h].slice(0, 10))
+        if (typeof window !== 'undefined' && window.speechSynthesis) {
+          const u = new SpeechSynthesisUtterance(d.reply)
+          u.lang = lang === 'Hindi' ? 'hi-IN' : 'en-IN'
+          window.speechSynthesis.speak(u)
+        }
+      }
+    } catch (e) {
+      toast.error('Vision error: ' + e.message)
+    } finally { setAnalyzing(false) }
+  }
+
+  useEffect(() => {
+    if (autoMode && streamOn) {
+      captureAndAnalyze()
+      autoTimerRef.current = setInterval(() => { if (!analyzing) captureAndAnalyze() }, 7000)
+    } else if (autoTimerRef.current) {
+      clearInterval(autoTimerRef.current)
+    }
+    return () => { if (autoTimerRef.current) clearInterval(autoTimerRef.current) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoMode, streamOn])
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) stop(); onClose() }}>
+      <DialogContent className="bg-gradient-to-b from-[#0a0a18] to-[#06060b] border-violet-500/30 text-white max-w-md h-[90vh] p-0 overflow-hidden flex flex-col">
+        <DialogHeader className="px-5 pt-4 pb-3 border-b border-white/10 sticky top-0 bg-[#0a0a18]/95 backdrop-blur z-10">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <div className="w-9 h-9 rounded-full bg-gradient-to-br from-violet-500 to-purple-700 flex items-center justify-center"><Video className="w-5 h-5 text-white" /></div>
+              <div>
+                <DialogTitle className="text-base">{t.videoCall}</DialogTitle>
+                <div className="text-[10px] text-violet-300 flex items-center gap-1"><Radio className="w-3 h-3 animate-pulse" /> {lang} · vision analysis</div>
+              </div>
+            </div>
+            <button onClick={onClose} className="text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+          </div>
+        </DialogHeader>
+
+        <div className="relative bg-black aspect-[3/4] flex items-center justify-center overflow-hidden">
+          {streamOn ? (
+            <>
+              <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
+              <div className="absolute top-3 left-3 flex items-center gap-1.5 px-2 py-1 rounded-full bg-rose-500 text-white text-[10px] font-bold"><div className="w-2 h-2 rounded-full bg-white animate-pulse" /> LIVE</div>
+              {analyzing && <div className="absolute top-3 right-3 px-2 py-1 rounded-full bg-violet-500/80 text-white text-[10px] font-bold animate-pulse">Analyzing frame...</div>}
+              {/* AI reply overlay */}
+              <AnimatePresence>
+                {reply && (
+                  <motion.div initial={{ y: 100, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 100, opacity: 0 }} className="absolute bottom-3 left-3 right-3 rounded-2xl bg-black/80 backdrop-blur-xl border border-violet-400/40 p-3">
+                    <div className="text-[10px] uppercase font-bold text-violet-300 mb-1 flex items-center gap-1"><Bot className="w-3 h-3" /> Misubi sees:</div>
+                    <div className="text-sm text-white leading-snug">{reply}</div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </>
+          ) : (
+            <div className="text-center p-6">
+              <Video className="w-12 h-12 text-violet-300 mx-auto mb-2" />
+              <div className="text-sm text-slate-300">{lang === 'Hindi' ? 'अपने आस-पास का वीडियो स्ट्रीम करें और AI आपको सही प्लेटफॉर्म तक पहुँचाएगा।' : 'Live-stream your surroundings — AI will guide you to the right platform.'}</div>
+              <Button onClick={start} className="mt-4 bg-violet-500 hover:bg-violet-600 text-white font-bold"><Phone className="w-4 h-4 mr-2" /> Start AI Video Call</Button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2 bg-[#06060b]">
+          <Input value={context} onChange={e => setContext(e.target.value)} placeholder={lang === 'Hindi' ? 'अतिरिक्त संदर्भ (वैकल्पिक): "मुझे हौज खास जाना है"' : "Extra context (optional): 'I need to reach Hauz Khas'"} className="bg-white/5 border-white/10 text-xs" />
+          {history.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[10px] uppercase text-slate-400 font-bold">Earlier guidance</div>
+              {history.map((h, i) => (
+                <div key={i} className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs">
+                  <div className="text-[9px] text-slate-500 mb-0.5">{h.when.toLocaleTimeString()}</div>
+                  {h.text}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {streamOn && (
+          <div className="border-t border-white/10 p-3 bg-black/60 flex gap-2 items-center">
+            <Button onClick={captureAndAnalyze} disabled={analyzing} className="flex-1 bg-gradient-to-r from-violet-500 to-purple-600 text-white font-bold">{analyzing ? 'Analyzing...' : (lang === 'Hindi' ? 'अभी विश्लेषण करें' : 'Analyze Now')}</Button>
+            <button onClick={() => setAutoMode(a => !a)} className={`px-3 py-2 rounded-xl text-[10px] font-bold ${autoMode ? 'bg-emerald-500 text-black' : 'bg-white/10 text-slate-300'}`}>{autoMode ? 'AUTO ON' : 'AUTO'}</button>
+            <button onClick={stop} className="p-2 rounded-xl bg-rose-500/20 text-rose-300"><VideoOff className="w-4 h-4" /></button>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+
+// ============== VOICE COMMAND BUTTON (Hey Misubi take me to X) ==============
+function VoiceCommandButton({ stations, onMatch }) {
+  const { lang } = useLang()
+  const [listening, setListening] = useState(false)
+  const recRef = useRef(null)
+
+  const start = () => {
+    const SR = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null
+    if (!SR) return toast.error('Voice not supported on this browser')
+    const r = new SR()
+    r.lang = lang === 'Hindi' ? 'hi-IN' : 'en-IN'
+    r.continuous = false
+    r.interimResults = false
+    r.onresult = (e) => {
+      const text = e.results[0][0].transcript.toLowerCase()
+      setListening(false)
+      let fromName = null, toName = null
+      const fromTo = text.match(/from\s+(.+?)\s+to\s+(.+?)(?:$|[.,])/i)
+      if (fromTo) { fromName = fromTo[1]; toName = fromTo[2] }
+      else {
+        const takeMe = text.match(/(?:take me to|to|go to|जाना है|ले चलो)\s+(.+?)(?:$|[.,])/i)
+        if (takeMe) toName = takeMe[1]
+      }
+      const matchStation = (q) => {
+        if (!q) return null
+        const ql = q.trim().replace(/[\.\?\!]/g, '').toLowerCase()
+        return stations.find(s => s.name.toLowerCase() === ql) || stations.find(s => s.name.toLowerCase().includes(ql)) || stations.find(s => ql.includes(s.name.toLowerCase()))
+      }
+      const fStation = matchStation(fromName)
+      const tStation = matchStation(toName)
+      if (tStation) {
+        const fId = fStation?.id || (stations.find(s => s.name === 'Rajiv Chowk')?.id || stations[0].id)
+        onMatch(fId, tStation.id)
+        toast.success(`🎙 ${fStation ? `From ${fStation.name} to ` : 'To '}${tStation.name}`)
+      } else {
+        toast.error(`Couldn't find that station. Heard: "${text}"`)
+      }
+    }
+    r.onerror = () => setListening(false)
+    r.onend = () => setListening(false)
+    try { r.start(); recRef.current = r; setListening(true) } catch (e) { toast.error(e.message) }
+  }
+  const stop = () => { recRef.current?.stop(); setListening(false) }
+
+  return (
+    <button onClick={listening ? stop : start} className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-bold ${listening ? 'bg-rose-500 text-white animate-pulse' : 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/40'}`}>
+      {listening ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
+      {listening ? (lang === 'Hindi' ? 'सुन रहा हूँ' : 'Listening') : (lang === 'Hindi' ? 'बोलकर खोजें' : 'Hey Misubi')}
+    </button>
+  )
+}
+
+
+// ============== SHARE STATION BUTTON (for live ETA) ==============
+function ShareStationButton({ user }) {
+  const [stations, setStations] = useState([])
+  const [open, setOpen] = useState(false)
+  const [pickerQuery, setPickerQuery] = useState('')
+  const [current, setCurrent] = useState(null)
+
+  useEffect(() => {
+    fetch(`${API}/metro/stations`).then(r => r.json()).then(setStations)
+    // restore last shared
+    const saved = typeof window !== 'undefined' ? localStorage.getItem(`mb_pos_${user.id}`) : null
+    if (saved) setCurrent(JSON.parse(saved))
+  }, [user.id])
+
+  const share = async (station) => {
+    let coords = null
+    try {
+      coords = await new Promise((res) => navigator.geolocation?.getCurrentPosition((p) => res({ lat: p.coords.latitude, lon: p.coords.longitude }), () => res(null), { timeout: 4000 }))
+    } catch (_) { /* ignore */ }
+    await fetch(`${API}/meetup/position`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: user.id, stationId: station.id, lat: coords?.lat, lon: coords?.lon }) })
+    setCurrent(station)
+    if (typeof window !== 'undefined') localStorage.setItem(`mb_pos_${user.id}`, JSON.stringify(station))
+    setOpen(false); setPickerQuery('')
+    toast.success(`Sharing live position: ${station.name}`)
+  }
+  const filtered = pickerQuery ? stations.filter(s => s.name.toLowerCase().includes(pickerQuery.toLowerCase())).slice(0, 50) : stations.slice(0, 50)
+
+  return (
+    <>
+      <Card className="p-3 bg-gradient-to-r from-emerald-500/10 to-cyan-500/10 border-emerald-400/30 flex items-center gap-3">
+        <Radio className={`w-5 h-5 ${current ? 'text-emerald-300 animate-pulse' : 'text-slate-400'}`} />
+        <div className="flex-1">
+          <div className="text-[10px] uppercase font-bold text-emerald-300">Live position broadcast</div>
+          <div className="text-xs text-slate-300">{current ? `Currently at ${current.name}` : 'Off — buddies cannot see Live ETA'}</div>
+        </div>
+        <Button size="sm" onClick={() => setOpen(true)} className="bg-emerald-500 hover:bg-emerald-600 text-black text-xs h-8 font-bold">{current ? 'Update' : 'Share'}</Button>
+      </Card>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="bg-[#0a0a18] border-white/10 text-white max-w-md">
+          <DialogHeader><DialogTitle className="flex items-center gap-2"><Train className="w-5 h-5 text-emerald-300" /> Where are you now?</DialogTitle></DialogHeader>
+          <Input autoFocus placeholder="Search station..." value={pickerQuery} onChange={e => setPickerQuery(e.target.value)} className="bg-black/40 border-white/10" />
+          <div className="max-h-[55vh] overflow-y-auto -mx-2">
+            {filtered.map(s => (
+              <button key={s.id} onClick={() => share(s)} className="w-full text-left px-3 py-2.5 hover:bg-white/10 rounded text-sm flex items-center gap-2">
+                <Train className="w-3 h-3 text-slate-500" /> {s.name}
+              </button>
+            ))}
+          </div>
+          <div className="text-[10px] text-slate-500 text-center">Your station is only visible to your accepted Meetup Buddies.</div>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+

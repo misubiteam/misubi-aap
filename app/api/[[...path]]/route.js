@@ -393,6 +393,135 @@ async function handle(req, ctx) {
       return cors(NextResponse.json(t))
     }
 
+    // ===== SOS / Safety =====
+    if (path === '/sos' && method === 'POST') {
+      const body = await readJson(req)
+      const sos = {
+        id: uuidv4(),
+        ticketNumber: 'SOS-' + Date.now().toString(36).toUpperCase(),
+        userId: body.userId,
+        targetId: body.targetId || null,
+        reason: body.reason || 'unspecified',
+        context: body.context || '',
+        lat: body.lat ?? null,
+        lon: body.lon ?? null,
+        status: 'open',
+        createdAt: new Date().toISOString(),
+      }
+      await db.collection('sos').insertOne(sos)
+      // Auto-block if targetId provided
+      if (body.targetId && body.action === 'block') {
+        await db.collection('users').updateOne({ id: body.userId }, { $addToSet: { blocked: body.targetId } })
+      }
+      return cors(NextResponse.json(sos))
+    }
+
+    // ===== Meetup live position =====
+    if (path === '/meetup/position' && method === 'POST') {
+      const { userId, stationId, lat, lon } = await readJson(req)
+      if (!userId) return cors(NextResponse.json({ error: 'userId required' }, { status: 400 }))
+      const pos = { userId, stationId: stationId || null, lat: lat ?? null, lon: lon ?? null, updatedAt: new Date().toISOString() }
+      await db.collection('positions').updateOne({ userId }, { $set: pos }, { upsert: true })
+      return cors(NextResponse.json({ ok: true }))
+    }
+
+    if (path === '/meetup/eta' && method === 'GET') {
+      const url = new URL(req.url)
+      const a = url.searchParams.get('a')
+      const b = url.searchParams.get('b')
+      if (!a || !b) return cors(NextResponse.json({ error: 'a/b userId required' }, { status: 400 }))
+      const posA = await db.collection('positions').findOne({ userId: a })
+      const posB = await db.collection('positions').findOne({ userId: b })
+      if (!posA?.stationId || !posB?.stationId) {
+        return cors(NextResponse.json({ available: false, message: 'Live position not shared' }))
+      }
+      try {
+        const route = findRoute(posA.stationId, posB.stationId)
+        if (!route) return cors(NextResponse.json({ available: false, message: 'No route found between current stations' }))
+        return cors(NextResponse.json({
+          available: true,
+          fromStationId: posA.stationId,
+          toStationId: posB.stationId,
+          totalStops: route.totalStops,
+          interchanges: route.interchanges,
+          etaMin: route.timeMin,
+          posUpdatedAt: posB.updatedAt,
+        }))
+      } catch (e) {
+        return cors(NextResponse.json({ available: false, error: e.message }))
+      }
+    }
+
+    // ===== AI Chat (text) =====
+    if (path === '/ai/chat' && method === 'POST') {
+      const { sessionId, message, language = 'English', system } = await readJson(req)
+      if (!sessionId || !message) return cors(NextResponse.json({ error: 'sessionId+message required' }, { status: 400 }))
+      const sysPrompt = (system || 'You are Misubi, a friendly Delhi Metro transit assistant. Help passengers with route questions, station info, train timings, fares, and platform guidance. Be concise (2-3 sentences). If you cannot resolve a complex personal or location-specific question, end your answer with the exact tag [ESCALATE_TO_COMMUNITY] so the app can offer the user to ask the community.') + ` Reply ONLY in ${language}.`
+      const doc = await db.collection('ai_sessions').findOne({ sessionId })
+      const history = (doc?.messages || []).slice(-10)
+      const messages = [
+        { role: 'system', content: sysPrompt },
+        ...history.map(m => ({ role: m.role, content: m.content })),
+        { role: 'user', content: message },
+      ]
+      try {
+        const r = await fetch('https://integrations.emergentagent.com/llm/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${process.env.EMERGENT_LLM_KEY}` },
+          body: JSON.stringify({ model: 'gpt-5', messages }),
+        })
+        if (!r.ok) {
+          const err = await r.text()
+          return cors(NextResponse.json({ error: 'AI request failed', detail: err }, { status: r.status }))
+        }
+        const data = await r.json()
+        const reply = data?.choices?.[0]?.message?.content || ''
+        const escalate = reply.includes('[ESCALATE_TO_COMMUNITY]')
+        const cleanReply = reply.replace('[ESCALATE_TO_COMMUNITY]', '').trim()
+        await db.collection('ai_sessions').updateOne(
+          { sessionId },
+          { $set: { sessionId, updatedAt: new Date().toISOString() }, $push: { messages: { $each: [{ role: 'user', content: message }, { role: 'assistant', content: reply }], $slice: -30 } } },
+          { upsert: true }
+        )
+        return cors(NextResponse.json({ reply: cleanReply, escalate }))
+      } catch (e) {
+        return cors(NextResponse.json({ error: 'AI error', detail: e.message }, { status: 500 }))
+      }
+    }
+
+    // ===== AI Vision (video frame analysis) =====
+    if (path === '/ai/vision' && method === 'POST') {
+      const { imageBase64, prompt, language = 'English', context = '' } = await readJson(req)
+      if (!imageBase64) return cors(NextResponse.json({ error: 'imageBase64 required' }, { status: 400 }))
+      const sys = `You are Misubi's live navigation assistant looking through the passenger's camera in the Delhi Metro. ${context ? `Context: ${context}.` : ''} In one short paragraph (2-3 sentences), tell the user:\n1) What metro location/signage you see (platform/concourse/coach/exit gate).\n2) If you can identify any line color or station name from signs.\n3) ONE clear direction or confirmation (e.g. "You are on the correct platform" or "Walk forward and take the escalator on your right").\nIf the image is too dark or unclear, say so and ask them to point the camera at signage. Reply ONLY in ${language}.`
+      const userPrompt = prompt || 'Where am I and what should I do next?'
+      // strip data: prefix if present
+      const clean = imageBase64.replace(/^data:image\/[a-z]+;base64,/, '')
+      const messages = [
+        { role: 'system', content: sys },
+        { role: 'user', content: [
+            { type: 'text', text: userPrompt },
+            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${clean}`, detail: 'low' } },
+        ]},
+      ]
+      try {
+        const r = await fetch('https://integrations.emergentagent.com/llm/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${process.env.EMERGENT_LLM_KEY}` },
+          body: JSON.stringify({ model: 'gpt-5', messages, max_completion_tokens: 1000 }),
+        })
+        if (!r.ok) {
+          const err = await r.text()
+          return cors(NextResponse.json({ error: 'Vision request failed', detail: err }, { status: r.status }))
+        }
+        const data = await r.json()
+        const reply = data?.choices?.[0]?.message?.content || ''
+        return cors(NextResponse.json({ reply }))
+      } catch (e) {
+        return cors(NextResponse.json({ error: 'Vision error', detail: e.message }, { status: 500 }))
+      }
+    }
+
     if (path === '/' || path === '') {
       return cors(NextResponse.json({ ok: true, service: 'Misubi API' }))
     }
